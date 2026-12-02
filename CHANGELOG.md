@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Optional `SceneEnvironment.sky` overrides procedural sky colors, sun direction/strength/color and cloud coverage/speed on GL and Metal. The default sky is unchanged.
+
 - Android `GameView`/`SplitGameView` draw with 4x MSAA, like iOS, macOS and the browser already do,
   falling back to no antialiasing on a GPU that offers no multisample config. Before, every edge on
   Android was aliased, and badly so when `GameViewOptions` scales the buffer up to a large screen.

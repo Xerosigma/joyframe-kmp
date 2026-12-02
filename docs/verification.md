@@ -140,3 +140,10 @@ Local macOS packaging used the installed Homebrew JDK with
 Before a stable release, run the independent sample on Android, iOS, macOS,
 Windows/Linux and browsers with real controllers, and record exact versions and
 outcomes here. Do not substitute the original private app's results.
+
+### Configurable procedural sky (unreleased)
+
+Common configuration tests and an opt-in desktop pixel test cover defaults,
+independent overrides, sun direction/strength/color, cloud coverage/speed and
+reset. Run the pixel test with `JOYFRAME_SKY_RENDER_TEST=1` on macOS. Full Gradle
+compilation and GPU verification remain pending for the amended change.

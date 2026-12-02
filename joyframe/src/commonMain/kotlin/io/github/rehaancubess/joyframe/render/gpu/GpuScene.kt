@@ -195,6 +195,7 @@ data class SceneEnvironment(
     val fogColor: PackedColor = PackedColor(0xffd9f3fc.toInt()),
     val fogStart: Float = 1_800f,
     val fogEnd: Float = 6_200f,
+    val sky: SkyConfig? = null,
 )
 
 data class GpuSceneAssets(

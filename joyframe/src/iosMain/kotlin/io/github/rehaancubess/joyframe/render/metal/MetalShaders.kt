@@ -70,6 +70,9 @@ struct SkyUniforms {
     float4 zenithColor;
     float4 horizonColor;
     float4 cloudColor;
+    float4 sun;             // xyz = optional direction (zero keeps default), w = strength
+    float4 sunColor;        // rgb = override, w = enabled
+    float4 cloudMotion;     // x = coverage, y = speed
 };
 
 struct SceneVertexOut {
@@ -484,14 +487,30 @@ fragment float4 sky_fragment(SkyVertexOut in [[stage_in]], constant SkyUniforms&
     float3 color = mix(sky.horizonColor.rgb, sky.zenithColor.rgb, pow(height, 0.62));
 
     float3 sunDir = normalize(float3(0.38, 1.0, 0.22));
+    if (dot(sky.sun.xyz, sky.sun.xyz) > 0.0) sunDir = normalize(sky.sun.xyz);
     float sun = pow(saturate(dot(direction, sunDir)), 72.0);
     float halo = pow(saturate(dot(direction, sunDir)), 8.0);
-    color += float3(1.0, 0.93, 0.72) * sun * 0.95 + float3(1.0, 0.82, 0.45) * halo * 0.18;
+    if (sky.sun.w != 1.0) {
+        sun *= sky.sun.w;
+        halo *= sky.sun.w;
+    }
+    if (sky.sunColor.w > 0.0) {
+        color += sky.sunColor.rgb * sun * 0.95 + sky.sunColor.rgb * halo * 0.18;
+    } else {
+        color += float3(1.0, 0.93, 0.72) * sun * 0.95 + float3(1.0, 0.82, 0.45) * halo * 0.18;
+    }
 
     if (direction.y > 0.015) {
         float2 deck = direction.xz / direction.y * 0.6 + sky.up.w * float2(0.010, 0.004);
+        if (sky.cloudMotion.y != 1.0) {
+            deck = direction.xz / direction.y * 0.6 + (sky.up.w * sky.cloudMotion.y) * float2(0.010, 0.004);
+        }
         float noise = skyNoise(deck) * 0.54 + skyNoise(deck * 2.13) * 0.29 + skyNoise(deck * 4.37) * 0.17;
         float cover = smoothstep(0.50, 0.76, noise) * smoothstep(0.015, 0.26, direction.y);
+        if (sky.cloudMotion.x != 0.5) {
+            float shift = (0.5 - sky.cloudMotion.x) * 1.6;
+            cover = smoothstep(0.50 + shift, 0.76 + shift, noise) * smoothstep(0.015, 0.26, direction.y);
+        }
         float shading = 0.86 + 0.14 * smoothstep(0.48, 0.82, noise);
         color = mix(color, sky.cloudColor.rgb * shading, cover * 0.94);
     }
