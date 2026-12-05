@@ -85,7 +85,7 @@ private const val FRAME_UNIFORM_FLOATS = 68 +
     WaterConfig.SWELL_TRAINS * WaterConfig.FLOATS_PER_TRAIN + 7 * 4 + 6 * 4 + 4
 
 private const val DRAW_UNIFORM_FLOATS = 44 + 4
-private const val SKY_UNIFORM_FLOATS = 24
+private const val SKY_UNIFORM_FLOATS = 36
 private const val FLOATS_PER_VERTEX = 8
 
 private const val SHADOW_MAP_SIZE = 2048uL
@@ -460,9 +460,15 @@ internal class MetalSceneBackend private constructor(
         cursor = skyUniforms.putVec4(cursor, forward.x, forward.y, forward.z, tanHalfFov)
         cursor = skyUniforms.putVec4(cursor, right.x, right.y, right.z, aspect)
         cursor = skyUniforms.putVec4(cursor, up.x, up.y, up.z, frame.renderTimeSeconds)
-        cursor = skyUniforms.putColor(cursor, SKY_ZENITH, 1f)
-        cursor = skyUniforms.putColor(cursor, SKY_HORIZON, 1f)
-        skyUniforms.putColor(cursor, SKY_CLOUD, 1f)
+        val skyConfig = frame.environment.sky
+        cursor = skyUniforms.putColor(cursor, skyConfig?.zenithColor ?: SKY_ZENITH, 1f)
+        cursor = skyUniforms.putColor(cursor, skyConfig?.horizonColor ?: SKY_HORIZON, 1f)
+        cursor = skyUniforms.putColor(cursor, skyConfig?.cloudColor ?: SKY_CLOUD, 1f)
+        val sunDirection = skyConfig?.sunDirection?.normalized() ?: Vec3.ZERO
+        cursor = skyUniforms.putVec4(cursor, sunDirection.x, sunDirection.y, sunDirection.z, skyConfig?.sunStrength ?: 1f)
+        val sunColor = skyConfig?.sunColor
+        cursor = skyUniforms.putVec4(cursor, sunColor?.red ?: 0f, sunColor?.green ?: 0f, sunColor?.blue ?: 0f, if (sunColor != null) 1f else 0f)
+        skyUniforms.putVec4(cursor, skyConfig?.cloudCoverage ?: 0.5f, skyConfig?.cloudSpeed ?: 1f, 0f, 0f)
     }
 
     private fun obtain(): DrawItem {

@@ -475,6 +475,9 @@ uniform vec4 uSkyFrustum;   // left, right, bottom, top signed tangents
 uniform vec4 uZenithColor;
 uniform vec4 uHorizonColor;
 uniform vec4 uCloudColor;
+uniform vec4 uSkySun;      // xyz = optional direction (zero keeps default), w = strength
+uniform vec4 uSkySunColor; // rgb = override, w = enabled
+uniform vec4 uSkyCloudMotion; // x = coverage, y = speed
 
 out vec4 fragColor;
 
@@ -514,14 +517,30 @@ void main() {
     float height = saturate(direction.y * 1.25);
     vec3 color = mix(uHorizonColor.rgb, uZenithColor.rgb, pow(height, 0.62));
     vec3 sunDir = normalize(vec3(0.38, 1.0, 0.22));
+    if (dot(uSkySun.xyz, uSkySun.xyz) > 0.0) sunDir = normalize(uSkySun.xyz);
     float sun = pow(saturate(dot(direction, sunDir)), 72.0);
     float halo = pow(saturate(dot(direction, sunDir)), 8.0);
-    color += vec3(1.0, 0.93, 0.72) * sun * 0.95 + vec3(1.0, 0.82, 0.45) * halo * 0.18;
+    if (uSkySun.w != 1.0) {
+        sun *= uSkySun.w;
+        halo *= uSkySun.w;
+    }
+    if (uSkySunColor.w > 0.0) {
+        color += uSkySunColor.rgb * sun * 0.95 + uSkySunColor.rgb * halo * 0.18;
+    } else {
+        color += vec3(1.0, 0.93, 0.72) * sun * 0.95 + vec3(1.0, 0.82, 0.45) * halo * 0.18;
+    }
 
     if (direction.y > 0.015) {
         vec2 deck = direction.xz / direction.y * 0.6 + uSkyUp.w * vec2(0.010, 0.004);
+        if (uSkyCloudMotion.y != 1.0) {
+            deck = direction.xz / direction.y * 0.6 + (uSkyUp.w * uSkyCloudMotion.y) * vec2(0.010, 0.004);
+        }
         float noise = skyNoise(deck) * 0.54 + skyNoise(deck * 2.13) * 0.29 + skyNoise(deck * 4.37) * 0.17;
         float cover = smoothstep(0.50, 0.76, noise) * smoothstep(0.015, 0.26, direction.y);
+        if (uSkyCloudMotion.x != 0.5) {
+            float shift = (0.5 - uSkyCloudMotion.x) * 1.6;
+            cover = smoothstep(0.50 + shift, 0.76 + shift, noise) * smoothstep(0.015, 0.26, direction.y);
+        }
         float shading = 0.86 + 0.14 * smoothstep(0.48, 0.82, noise);
         color = mix(color, uCloudColor.rgb * shading, cover * 0.94);
     }

@@ -474,9 +474,18 @@ internal class GlSceneBackend private constructor(
         if (frustum != null) {
             gl.uniform4(sky.frustum, frustum.leftTan, frustum.rightTan, frustum.bottomTan, frustum.topTan)
         }
-        gl.uniform4(sky.zenithColor, SKY_ZENITH.red, SKY_ZENITH.green, SKY_ZENITH.blue, 1f)
-        gl.uniform4(sky.horizonColor, SKY_HORIZON.red, SKY_HORIZON.green, SKY_HORIZON.blue, 1f)
-        gl.uniform4(sky.cloudColor, SKY_CLOUD.red, SKY_CLOUD.green, SKY_CLOUD.blue, 1f)
+        val skyConfig = source.environment.sky
+        val zenith = skyConfig?.zenithColor ?: SKY_ZENITH
+        val horizon = skyConfig?.horizonColor ?: SKY_HORIZON
+        val cloud = skyConfig?.cloudColor ?: SKY_CLOUD
+        gl.uniform4(sky.zenithColor, zenith.red, zenith.green, zenith.blue, 1f)
+        gl.uniform4(sky.horizonColor, horizon.red, horizon.green, horizon.blue, 1f)
+        gl.uniform4(sky.cloudColor, cloud.red, cloud.green, cloud.blue, 1f)
+        val sunDirection = skyConfig?.sunDirection?.normalized() ?: Vec3.ZERO
+        gl.uniform4(sky.sun, sunDirection.x, sunDirection.y, sunDirection.z, skyConfig?.sunStrength ?: 1f)
+        val sunColor = skyConfig?.sunColor
+        gl.uniform4(sky.sunColor, sunColor?.red ?: 0f, sunColor?.green ?: 0f, sunColor?.blue ?: 0f, if (sunColor != null) 1f else 0f)
+        gl.uniform4(sky.cloudMotion, skyConfig?.cloudCoverage ?: 0.5f, skyConfig?.cloudSpeed ?: 1f, 0f, 0f)
         bindVertexArray(sky.emptyVertexArray)
         gl.drawArrays(GlConst.TRIANGLES, 0, 3)
         }
@@ -730,6 +739,9 @@ internal class GlSceneBackend private constructor(
         val zenithColor = gl.uniformLocation(program, "uZenithColor")
         val horizonColor = gl.uniformLocation(program, "uHorizonColor")
         val cloudColor = gl.uniformLocation(program, "uCloudColor")
+        val sun = gl.uniformLocation(program, "uSkySun")
+        val sunColor = gl.uniformLocation(program, "uSkySunColor")
+        val cloudMotion = gl.uniformLocation(program, "uSkyCloudMotion")
     }
 
     companion object {
