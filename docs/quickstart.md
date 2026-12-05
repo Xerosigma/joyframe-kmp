@@ -255,3 +255,44 @@ transform feedback or conditional rendering, no enabled user clip distances,
 and no nonstandard sample masks, logic ops or depth clamp. The caller must
 provide a valid view basis and a finite frustum representable at Float precision. No GPU readback or
 glFinish is performed. The external API is not available on iOS or Wasm.
+
+## Customize the built-in sky
+
+Keep the original sky by leaving `SceneEnvironment.sky` unset, or override only
+the parts you want. Sky settings are frame data; they don't change the asset
+cache key or require rebuilding meshes.
+
+```kotlin
+import io.github.rehaancubess.joyframe.render.gpu.*
+import io.github.rehaancubess.joyframe.render.math.Vec3
+
+val sunset = SceneEnvironment(
+    sky = SkyConfig(
+        zenithColor = PackedColor(0xff565782.toInt()),
+        horizonColor = PackedColor(0xffeb8461.toInt()),
+        cloudColor = PackedColor(0xffc8a6ad.toInt()),
+        sunDirection = Vec3(1f, 0.1f, 0f),
+        sunColor = PackedColor(0xffffbd83.toInt()),
+        cloudCoverage = 0.35f,
+        cloudSpeed = 0.8f,
+    ),
+)
+val night = sunset.copy(sky = sunset.sky?.copy(
+    zenithColor = PackedColor(0xff101b36.toInt()),
+    horizonColor = PackedColor(0xff28334f.toInt()),
+    cloudColor = PackedColor(0xff38445b.toInt()),
+    sunStrength = 0f,
+))
+// Pass the chosen environment to assets.frame(camera, seconds, environment = night) { ... }
+```
+
+Sun direction points towards the visual sun, in world space. To match actual
+lighting, set the scene's `DirectionalLight.direction` to the opposite direction
+and adjust ambient light and fog separately. The sky shader does not move
+lights, change water reflections, or override custom/transparent backgrounds.
+Cloud coverage runs from clear (0) to overcast (1), with the original cloud
+pattern at 0.5. Cloud speed is a multiplier: 0 freezes clouds and 1 keeps the
+original motion. Speed scales absolute render time, so changing it mid-scene
+can shift the pattern. Sun color also tints the glow; leave it null for the
+original warm sun and halo. The application owns the clock and any interpolation
+between sky settings.
