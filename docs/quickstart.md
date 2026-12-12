@@ -1,6 +1,6 @@
 # From an empty scene to a game loop
 
-> Descention XR fork (2026): modified to document external GL rendering and asymmetric projection.
+> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
 
 Add `io.github.rehaancubess:joyframe:0.1.0-alpha04` from Maven Central to `commonMain` (see the README).
 

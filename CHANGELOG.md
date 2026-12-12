@@ -1,6 +1,6 @@
 # Changelog
 
-> Descention XR fork (2026): modified to document external GL rendering and asymmetric projection.
+> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
 
 ## Unreleased
 

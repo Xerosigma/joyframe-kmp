@@ -1,4 +1,4 @@
-name: Publish Descention XR Maven archive
+name: Publish Xerosigma XR fix Maven archive
 
 on:
   push:
@@ -121,7 +121,7 @@ jobs:
           sha256sum -c "joyframe-$XR_VERSION-maven.zip.sha256"
           test "$(cat source-commit.txt)" = "$XR_SOURCE"
           unzip -p "joyframe-$XR_VERSION-maven.zip" LICENSE | grep -q "Apache License"
-          unzip -p "joyframe-$XR_VERSION-maven.zip" NOTICE | grep -q "Descention XR fork"
+          unzip -p "joyframe-$XR_VERSION-maven.zip" NOTICE | grep -q "Xerosigma XR fix"
           tag="v$XR_VERSION"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_REF_NAME" = "$tag"
@@ -131,6 +131,6 @@ jobs:
             exit 1
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$XR_SOURCE" --prerelease \
-            --title "Joyframe $XR_VERSION (Descention XR fork)" \
+            --title "Joyframe $XR_VERSION (Xerosigma XR fix)" \
             --notes "Experimental fork artifact built from source commit $XR_SOURCE. Staged Maven repository for desktop, Android, Wasm and iOS; not an upstream Maven Central release." \
             "joyframe-$XR_VERSION-maven.zip" "joyframe-$XR_VERSION-maven.zip.sha256" source-commit.txt

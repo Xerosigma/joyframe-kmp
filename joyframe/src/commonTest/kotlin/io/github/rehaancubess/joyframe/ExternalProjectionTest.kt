@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Descention XR fork (2026): Added external projection regression tests.
+// Xerosigma XR fix (2026): Added external projection regression tests.
 package io.github.rehaancubess.joyframe
 
 import io.github.rehaancubess.joyframe.render.PerspectiveFrustum

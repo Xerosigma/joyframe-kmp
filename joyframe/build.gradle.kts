@@ -57,7 +57,7 @@ kotlin {
         }
     }
 }
-// Descention XR fork: package original licensing and attribution with publications.
+// Xerosigma XR fix: package original licensing and attribution with publications.
 val distributionNotices = tasks.register<org.gradle.api.tasks.bundling.Zip>("distributionNotices") {
     archiveBaseName.set("joyframe")
     archiveClassifier.set("licenses")

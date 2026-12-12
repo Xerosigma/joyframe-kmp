@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Descention XR fork (2026): Added asymmetric perspective-frustum matrix support.
+// Xerosigma XR fix (2026): Added asymmetric perspective-frustum matrix support.
 package io.github.rehaancubess.joyframe.render.math
 
 import io.github.rehaancubess.joyframe.render.PerspectiveFrustum
