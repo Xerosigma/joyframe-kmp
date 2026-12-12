@@ -58,10 +58,9 @@ jobs:
             echo "::error::Release already exists; refusing to overwrite."
             exit 1
           fi
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
-          if [[ -n "$existing" ]]; then
-            test "$existing" = "$XR_SOURCE"
-          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" > refs.json
+          jq -e --arg ref "refs/tags/$tag" --arg sha "$XR_SOURCE" 'all(.[] | select(.ref == $ref); .object.type == "commit" and .object.sha == $sha)' refs.json
+          echo "Tag target check passed."
           cd release-output
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$XR_SOURCE" --prerelease \
             --title "Joyframe $XR_VERSION (Xerosigma XR fix)" \
