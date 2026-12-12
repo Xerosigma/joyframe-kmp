@@ -3,10 +3,11 @@ name: Publish Descention XR Maven archive
 on:
   push:
     branches: [feature/descention-xr-release]
+    tags: [v0.1.0-alpha04-xr.2]
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified archive (main only, after review)
+        description: Publish the verified archive from the approved fork branch or main
         type: boolean
         default: false
 
@@ -23,7 +24,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/descention-xr-release' || github.ref == 'refs/heads/main')
+    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/descention-xr-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.2')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -97,7 +98,11 @@ jobs:
 
   publish:
     needs: build
-    if: github.repository == 'Xerosigma/joyframe-kmp' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish == true
+    if: >-
+      github.repository == 'Xerosigma/joyframe-kmp' &&
+      ((github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0-alpha04-xr.2') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish == true &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/descention-xr-release')))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -118,6 +123,9 @@ jobs:
           unzip -p "joyframe-$XR_VERSION-maven.zip" LICENSE | grep -q "Apache License"
           unzip -p "joyframe-$XR_VERSION-maven.zip" NOTICE | grep -q "Descention XR fork"
           tag="v$XR_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release already exists; refusing to overwrite a versioned artifact."
             exit 1
