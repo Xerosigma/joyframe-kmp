@@ -1,5 +1,7 @@
 # Changelog
 
+> Descention XR fork (2026): modified to document external GL rendering and asymmetric projection.
+
 ## Unreleased
 
 - Android/desktop `ExternalGlRenderer` draws into caller-owned GL framebuffers with optional camera overrides and asymmetric projection. Existing view APIs retain symmetric defaults.

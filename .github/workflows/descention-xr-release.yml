@@ -4,6 +4,11 @@ on:
   push:
     branches: [feature/descention-xr-release]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified archive (main only, after review)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,8 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XR_VERSION: 0.1.0-alpha04-xr.1
-  XR_SOURCE: e7775e8e85f67b81efdbad70b95494cd70d6917a
+  XR_VERSION: 0.1.0-alpha04-xr.2
+  XR_SOURCE: ${{ github.sha }}
 
 jobs:
   build:
@@ -57,12 +62,31 @@ jobs:
             dir="$group/$artifact/$XR_VERSION"
             test -s "$dir/$artifact-$XR_VERSION.pom"
             test -s "$dir/$artifact-$XR_VERSION.module"
+            test -s "$dir/$artifact-$XR_VERSION-licenses.zip"
           done
           test -s "$group/joyframe-desktop/$XR_VERSION/joyframe-desktop-$XR_VERSION.jar"
           test -s "$group/joyframe-android/$XR_VERSION/joyframe-android-$XR_VERSION.aar"
+          cp LICENSE NOTICE build/staging/
+          python3 - <<'PY'
+          import os, pathlib, zipfile
+          root = pathlib.Path("build/staging")
+          version = os.environ["XR_VERSION"]
+          expected = {name: pathlib.Path(name).read_bytes() for name in ("LICENSE", "NOTICE")}
+          for archive in root.rglob(f"*-{version}-licenses.zip"):
+              with zipfile.ZipFile(archive) as z:
+                  for name, data in expected.items():
+                      assert z.read(name) == data, (archive, name)
+          jars = list(root.rglob(f"*-{version}-sources.jar"))
+          assert jars, "No source JARs found"
+          jars += list(root.rglob(f"joyframe-desktop-{version}.jar"))
+          for archive in jars:
+              with zipfile.ZipFile(archive) as z:
+                  for name, data in expected.items():
+                      assert z.read("META-INF/" + name) == data, (archive, name)
+          PY
           mkdir -p release-output
           printf '%s\n' "$XR_SOURCE" > release-output/source-commit.txt
-          (cd build/staging && zip -q -r "../../release-output/joyframe-$XR_VERSION-maven.zip" io)
+          (cd build/staging && zip -q -r "../../release-output/joyframe-$XR_VERSION-maven.zip" io LICENSE NOTICE)
           (cd release-output && shasum -a 256 "joyframe-$XR_VERSION-maven.zip" > "joyframe-$XR_VERSION-maven.zip.sha256")
       - uses: actions/upload-artifact@v4
         with:
@@ -73,7 +97,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/descention-xr-release' || github.ref == 'refs/heads/main')
+    if: github.repository == 'Xerosigma/joyframe-kmp' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish == true
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -91,6 +115,8 @@ jobs:
           cd release-output
           sha256sum -c "joyframe-$XR_VERSION-maven.zip.sha256"
           test "$(cat source-commit.txt)" = "$XR_SOURCE"
+          unzip -p "joyframe-$XR_VERSION-maven.zip" LICENSE | grep -q "Apache License"
+          unzip -p "joyframe-$XR_VERSION-maven.zip" NOTICE | grep -q "Descention XR fork"
           tag="v$XR_VERSION"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release already exists; refusing to overwrite a versioned artifact."

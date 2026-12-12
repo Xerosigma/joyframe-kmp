@@ -57,11 +57,23 @@ kotlin {
         }
     }
 }
+// Descention XR fork: package original licensing and attribution with publications.
+val distributionNotices = tasks.register<org.gradle.api.tasks.bundling.Zip>("distributionNotices") {
+    archiveBaseName.set("joyframe")
+    archiveClassifier.set("licenses")
+    from(rootProject.file("LICENSE"))
+    from(rootProject.file("NOTICE"))
+}
+tasks.withType<org.gradle.jvm.tasks.Jar>().configureEach {
+    from(rootProject.file("LICENSE")) { into("META-INF") }
+    from(rootProject.file("NOTICE")) { into("META-INF") }
+}
 publishing {
     repositories {
         maven { name = "staging"; url = uri(rootProject.layout.buildDirectory.dir("staging")) }
     }
     publications.withType<MavenPublication>().configureEach {
+        artifact(distributionNotices)
         pom {
             name.set("Joyframe KMP")
             description.set("Kotlin Multiplatform game toolkit: rendering, audio and controller support.")

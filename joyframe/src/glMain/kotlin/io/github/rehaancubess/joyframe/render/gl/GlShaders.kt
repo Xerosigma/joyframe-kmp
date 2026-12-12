@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Descention XR fork (2026): Added asymmetric sky projection support.
 package io.github.rehaancubess.joyframe.render.gl
 
 import io.github.rehaancubess.joyframe.render.water.WaterConfig

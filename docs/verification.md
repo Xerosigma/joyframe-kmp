@@ -1,5 +1,7 @@
 # Verification
 
+> Descention XR fork (2026): modified to document external GL rendering and asymmetric projection.
+
 ## Unreleased — Android 4x MSAA
 
 Checked on 9 October 2026, macOS / JDK 17:

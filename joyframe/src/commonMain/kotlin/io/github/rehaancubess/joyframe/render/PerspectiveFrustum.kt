@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Descention XR fork (2026): Added asymmetric frustum parameters.
 package io.github.rehaancubess.joyframe.render
 
 /** Signed view-space angle tangents, looking down -Z; clip distances in scene units. */

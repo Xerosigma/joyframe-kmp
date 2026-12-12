@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Descention XR fork (2026): Added caller-owned framebuffer rendering and camera/projection overrides.
 package io.github.rehaancubess.joyframe.render.gl
 
 import io.github.rehaancubess.joyframe.render.PaneRect
