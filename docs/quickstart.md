@@ -1,5 +1,8 @@
 # From an empty scene to a game loop
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+
 Add `io.github.rehaancubess:joyframe:0.1.0-alpha04` from Maven Central to `commonMain` (see the README).
 
 ```kotlin

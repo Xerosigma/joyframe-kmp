@@ -1,5 +1,8 @@
 # Verification
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+
 ## Unreleased — Android 4x MSAA
 
 Checked on 9 October 2026, macOS / JDK 17:
