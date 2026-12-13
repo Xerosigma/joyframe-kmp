@@ -21,7 +21,7 @@ Implemented in source: packed indexed vertex/normal/UV banks, model transforms a
 
 ## License and provenance
 
-Apache-2.0; original [LICENSE](../LICENSE) and [NOTICE](../NOTICE) retained. The shader port adapts Joyframe's existing `GlShaders.kt` from baseline `e7775e8e85f67b81efdbad70b95494cd70d6917a`; generated stereo variants retain attribution. The AAR is configured to include exact license/notice copies in `assets/joyframe-vulkan/licenses/`. See [dependencies and attribution](../docs/dependencies.md) for distribution obligations. No third-party runtime license is changed by this fork.
+Apache-2.0; original [LICENSE](../LICENSE) and [NOTICE](../NOTICE) retained. The shader port adapts Joyframe's existing `GlShaders.kt` from baseline `e7775e8e85f67b81efdbad70b95494cd70d6917a`; generated stereo variants retain attribution. The AAR is configured to include exact license/notice copies in `assets/joyframe-vulkan/licenses/`. See [dependencies and attribution](../docs/dependencies.md) for distribution obligations. No third-party runtime license is changed by this fork. Release CI collects the pinned NDK's distribution NOTICE files into the AAR and license archive and records native dynamic dependencies for redistribution review.
 
 ## Runtime regression gate
 
@@ -29,4 +29,4 @@ The Vulkan CI job also builds a Linux host harness against the exact production 
 
 ## Remaining validation and scope
 
-Joyframe: fresh CI after reconciliation, configurable sky parity, physical GPU render/readback, GLES image comparisons, full visual verification and default-backend regression. Descention: OpenXR device/session and swapchain adapter, renderer selection/fallback, foveation and headset profiling. No performance claims or automatic default switch. No Maven release or merge.
+Joyframe: fresh CI after reconciliation, configurable sky parity, physical GPU render/readback, GLES image comparisons, full visual verification and default-backend regression. Descention: OpenXR device/session and swapchain adapter, renderer selection/fallback, foveation and headset profiling. No performance claims or automatic default switch. No new Maven release verified yet.

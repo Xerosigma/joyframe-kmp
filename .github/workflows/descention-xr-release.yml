@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified archive from the approved fork branch or main
+        description: Publish the verified archive from main (xr.3)
         type: boolean
         default: false
 
@@ -55,6 +55,19 @@ jobs:
           test -x "$compiler"
           "$compiler" --version
           printf '\nglslc.dir=%s\n' "$(dirname "$compiler")" >> local.properties
+      - name: Collect pinned NDK distribution notices
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          dest="joyframe-vulkan/build/generated/ndkNotices/joyframe-vulkan/licenses"
+          mkdir -p "$dest"
+          for notice in NOTICE NOTICE.toolchain; do
+            if [ -s "$ndk/$notice" ]; then
+              cp "$ndk/$notice" "$dest/NDK-$notice"
+            fi
+          done
+          test -s "$dest/NDK-NOTICE" || test -s "$dest/NDK-NOTICE.toolchain"
+          grep -qi 'LLVM\|libc++' "$dest"/NDK-NOTICE*
       - name: Build, test and publish optional Vulkan variant to staging
         run: ./gradlew -Pjoyframe.vulkan=true -Pversion="$XR_VERSION" :joyframe-vulkan:assembleDebug :joyframe-vulkan:testDebugUnitTest :joyframe-vulkan:publishReleasePublicationToStagingRepository --stacktrace
       - name: Verify AAR packaging
@@ -67,6 +80,10 @@ jobs:
           with ZipFile(aar) as z:
               for notice in ['LICENSE', 'NOTICE']:
                   assert z.read('assets/joyframe-vulkan/licenses/' + notice) == Path(notice).read_bytes(), notice
+              ndk_notices = list(Path("joyframe-vulkan/build/generated/ndkNotices/joyframe-vulkan/licenses").glob("NDK-NOTICE*"))
+              assert ndk_notices, "Missing NDK notices"
+              for notice in ndk_notices:
+                  assert z.read("assets/joyframe-vulkan/licenses/" + notice.name) == notice.read_bytes(), notice.name
               for shader in shaders:
                   name = 'assets/shaders/joyframe_vulkan_' + shader + '.spv'
                   assert z.read(name)[:4] == bytes.fromhex('03022307'), name
@@ -112,6 +129,14 @@ jobs:
               for name in ("LICENSE", "NOTICE"):
                   assert z.read(name) == pathlib.Path(name).read_bytes()
           PY
+          # Record the shipped native libraries' dynamic dependencies for redistribution review.
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          readelf="$(find "$ndk/toolchains/llvm/prebuilt" -name llvm-readelf -print -quit)"
+          test -x "$readelf"
+          aar="build/staging/io/github/rehaancubess/joyframe-vulkan/$XR_VERSION/joyframe-vulkan-$XR_VERSION.aar"
+          mkdir -p build/native-dependency-review
+          unzip -q "$aar" 'jni/*/*.so' -d build/native-dependency-review
+          find build/native-dependency-review/jni -name '*.so' -print -exec "$readelf" -d {} \;
       - uses: actions/upload-artifact@v4
         with:
           name: joyframe-vulkan-maven

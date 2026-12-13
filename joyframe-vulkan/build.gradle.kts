@@ -14,6 +14,8 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
     buildFeatures { shaders = true }
+    // Release CI provides notices from the exact NDK used to build the native binary.
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/ndkNotices"))
     publishing { singleVariant("release") { withSourcesJar() } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -40,6 +42,7 @@ val vulkanNotices = tasks.register<org.gradle.api.tasks.bundling.Zip>("vulkanNot
     archiveClassifier.set("licenses")
     from(rootProject.file("LICENSE"))
     from(rootProject.file("NOTICE"))
+    from(layout.buildDirectory.dir("generated/ndkNotices/joyframe-vulkan/licenses"))
 }
 tasks.withType<org.gradle.jvm.tasks.Jar>().configureEach {
     from(rootProject.file("LICENSE")) { into("META-INF") }
