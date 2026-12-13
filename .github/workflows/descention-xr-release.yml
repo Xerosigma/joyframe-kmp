@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+# Xerosigma XR fix (2026): versioned fork build and license packaging workflow.
+name: Publish Xerosigma XR fix Maven archive
+
+on:
+  push:
+    branches: [feature/descention-xr-release]
+    tags: [v0.1.0-alpha04-xr.2]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified archive from the approved fork branch or main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: descention-xr-release
+  cancel-in-progress: false
+
+env:
+  XR_VERSION: 0.1.0-alpha04-xr.2
+  XR_SOURCE: ${{ github.sha }}
+
+jobs:
+  build:
+    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/descention-xr-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.2')
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.XR_SOURCE }}
+          persist-credentials: false
+      - run: node tools/audit-public-source.mjs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK 37.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
+            if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+              "$sdkmanager" --install --channel=3 'platforms;android-37.0'
+            fi
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+      - name: Build, test and stage all targets
+        run: |
+          bash ./gradlew :joyframe:desktopTest :joyframe:publishAllPublicationsToStagingRepository -Pversion="$XR_VERSION" --stacktrace --max-workers=2
+      - name: Verify and package the Maven repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          group=build/staging/io/github/rehaancubess
+          for artifact in joyframe joyframe-desktop joyframe-android joyframe-wasm-js joyframe-iosarm64 joyframe-iossimulatorarm64; do
+            dir="$group/$artifact/$XR_VERSION"
+            test -s "$dir/$artifact-$XR_VERSION.pom"
+            test -s "$dir/$artifact-$XR_VERSION.module"
+            test -s "$dir/$artifact-$XR_VERSION-licenses.zip"
+          done
+          test -s "$group/joyframe-desktop/$XR_VERSION/joyframe-desktop-$XR_VERSION.jar"
+          test -s "$group/joyframe-android/$XR_VERSION/joyframe-android-$XR_VERSION.aar"
+          cp LICENSE NOTICE build/staging/
+          python3 - <<'PY'
+          import os, pathlib, zipfile
+          root = pathlib.Path("build/staging")
+          version = os.environ["XR_VERSION"]
+          expected = {name: pathlib.Path(name).read_bytes() for name in ("LICENSE", "NOTICE")}
+          for archive in root.rglob(f"*-{version}-licenses.zip"):
+              with zipfile.ZipFile(archive) as z:
+                  for name, data in expected.items():
+                      assert z.read(name) == data, (archive, name)
+          jars = list(root.rglob(f"*-{version}-sources.jar"))
+          assert jars, "No source JARs found"
+          jars += list(root.rglob(f"joyframe-desktop-{version}.jar"))
+          for archive in jars:
+              with zipfile.ZipFile(archive) as z:
+                  for name, data in expected.items():
+                      assert z.read("META-INF/" + name) == data, (archive, name)
+          PY
+          mkdir -p release-output
+          printf '%s\n' "$XR_SOURCE" > release-output/source-commit.txt
+          (cd build/staging && zip -q -r "../../release-output/joyframe-$XR_VERSION-maven.zip" io LICENSE NOTICE)
+          (cd release-output && shasum -a 256 "joyframe-$XR_VERSION-maven.zip" > "joyframe-$XR_VERSION-maven.zip.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joyframe-xr-maven
+          path: release-output/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'Xerosigma/joyframe-kmp' &&
+      ((github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0-alpha04-xr.2') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish == true &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/descention-xr-release')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: joyframe-xr-maven
+          path: release-output
+      - name: Publish versioned GitHub prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-output
+          sha256sum -c "joyframe-$XR_VERSION-maven.zip.sha256"
+          test "$(cat source-commit.txt)" = "$XR_SOURCE"
+          unzip -p "joyframe-$XR_VERSION-maven.zip" LICENSE | grep -q "Apache License"
+          unzip -p "joyframe-$XR_VERSION-maven.zip" NOTICE | grep -q "Xerosigma XR fix"
+          tag="v$XR_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing to overwrite a versioned artifact."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$XR_SOURCE" --prerelease \
+            --title "Joyframe $XR_VERSION (Xerosigma XR fix)" \
+            --notes "Experimental fork artifact built from source commit $XR_SOURCE. Staged Maven repository for desktop, Android, Wasm and iOS; not an upstream Maven Central release." \
+            "joyframe-$XR_VERSION-maven.zip" "joyframe-$XR_VERSION-maven.zip.sha256" source-commit.txt

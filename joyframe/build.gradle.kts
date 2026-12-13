@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Xerosigma XR fix (2026): package original licensing and attribution with publications.
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.api.publish.maven.MavenPublication
@@ -57,11 +59,23 @@ kotlin {
         }
     }
 }
+// Xerosigma XR fix: package original licensing and attribution with publications.
+val distributionNotices = tasks.register<org.gradle.api.tasks.bundling.Zip>("distributionNotices") {
+    archiveBaseName.set("joyframe")
+    archiveClassifier.set("licenses")
+    from(rootProject.file("LICENSE"))
+    from(rootProject.file("NOTICE"))
+}
+tasks.withType<org.gradle.jvm.tasks.Jar>().configureEach {
+    from(rootProject.file("LICENSE")) { into("META-INF") }
+    from(rootProject.file("NOTICE")) { into("META-INF") }
+}
 publishing {
     repositories {
         maven { name = "staging"; url = uri(rootProject.layout.buildDirectory.dir("staging")) }
     }
     publications.withType<MavenPublication>().configureEach {
+        artifact(distributionNotices)
         pom {
             name.set("Joyframe KMP")
             description.set("Kotlin Multiplatform game toolkit: rendering, audio and controller support.")
