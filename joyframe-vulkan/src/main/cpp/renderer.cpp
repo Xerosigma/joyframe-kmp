@@ -44,7 +44,7 @@ struct Buffer {
 };
 struct Mesh {
     Buffer vertex, index;
-    uint32_t count = 0;
+    uint32_t count = 0, vertexCount = 0;
     explicit Mesh(VkDevice d) : vertex(d), index(d) {}
 };
 struct Renderer {
@@ -208,6 +208,7 @@ JNIEXPORT jlong JNICALL JNI_METHOD(upload)(JNIEnv* env, jobject, jlong renderer,
         r.upload(m->vertex, v.data(), v.size() * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         r.upload(m->index, i.data(), i.size() * sizeof(jint), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         m->count = static_cast<uint32_t>(icount);
+        m->vertexCount = static_cast<uint32_t>(vcount / 3);
         auto id = r.nextMesh++;
         r.meshes.emplace(id, std::move(m));
         return id;
@@ -215,6 +216,10 @@ JNIEXPORT jlong JNICALL JNI_METHOD(upload)(JNIEnv* env, jobject, jlong renderer,
 }
 JNIEXPORT void JNICALL JNI_METHOD(releaseMesh)(JNIEnv*, jobject, jlong renderer, jlong mesh) {
     from<Renderer*>(renderer)->meshes.erase(mesh);
+}
+JNIEXPORT void JNICALL JNI_METHOD(prewarm)(JNIEnv* env, jobject, jlong renderer, jint blend, jint cull, jboolean depthWrite) {
+    try { from<Renderer*>(renderer)->pipeline(blend, cull, depthWrite == JNI_TRUE); }
+    catch (const std::exception& e) { report(env, e); }
 }
 JNIEXPORT void JNICALL JNI_METHOD(viewport)(JNIEnv*, jobject, jlong command, jint x, jint y, jint width, jint height) {
     auto cb = from<VkCommandBuffer>(command);
@@ -224,12 +229,13 @@ JNIEXPORT void JNICALL JNI_METHOD(viewport)(JNIEnv*, jobject, jlong command, jin
     vkCmdSetScissor(cb, 0, 1, &rect);
 }
 JNIEXPORT void JNICALL JNI_METHOD(draw)(JNIEnv* env, jobject, jlong renderer, jlong command, jlong mesh,
-    jint first, jint count, jfloatArray push, jint blend, jint cull, jboolean depthWrite) {
+    jint first, jint count, jint baseVertex, jfloatArray push, jint blend, jint cull, jboolean depthWrite) {
     try {
         auto& r = *from<Renderer*>(renderer);
         auto& m = *r.meshes.at(mesh);
         require(first >= 0 && count > 0 && count % 3 == 0 &&
-            uint64_t(first) + uint64_t(count) <= m.count, "Invalid draw range");
+            uint64_t(first) + uint64_t(count) <= m.count && baseVertex >= 0 &&
+            uint32_t(baseVertex) < m.vertexCount, "Invalid draw range");
         require(env->GetArrayLength(push) == 20, "Expected 80-byte push constants");
         std::array<float, 20> data{};
         env->GetFloatArrayRegion(push, 0, 20, data.data());
@@ -242,7 +248,7 @@ JNIEXPORT void JNICALL JNI_METHOD(draw)(JNIEnv* env, jobject, jlong renderer, jl
         vkCmdBindIndexBuffer(cb, m.index.buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdPushConstants(cb, r.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
             0, sizeof(data), data.data());
-        vkCmdDrawIndexed(cb, static_cast<uint32_t>(count), 1, static_cast<uint32_t>(first), 0, 0);
+        vkCmdDrawIndexed(cb, static_cast<uint32_t>(count), 1, static_cast<uint32_t>(first), baseVertex, 0);
     } catch (const std::exception& e) { report(env, e); }
 }
 JNIEXPORT void JNICALL JNI_METHOD(destroy)(JNIEnv*, jobject, jlong renderer) { delete from<Renderer*>(renderer); }

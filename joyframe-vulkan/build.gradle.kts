@@ -10,6 +10,7 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         consumerProguardFiles("consumer-rules.pro")
     }
+    buildFeatures { shaders = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -18,6 +19,8 @@ android {
         cmake { path = file("src/main/cpp/CMakeLists.txt") }
     }
 }
+
+kotlin { jvmToolchain(17) }
 
 dependencies {
     api(project(":joyframe"))

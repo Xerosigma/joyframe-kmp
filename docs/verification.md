@@ -1,5 +1,9 @@
 # Verification
 
+## Experimental Android Vulkan (unreleased, opt-in)
+
+Source checkpoint only: no Android SDK/NDK, Gradle or Vulkan shader compiler available in the development sandbox. Default builds do not include the new module. Projection and draw-plan tests are authored; native build, validation-layer smoke, shader packaging and Quest device verification are pending. See `joyframe-vulkan/README.md` for host obligations and feature gaps.
+
 ## Unreleased — Android 4x MSAA
 
 Checked on 9 October 2026, macOS / JDK 17:

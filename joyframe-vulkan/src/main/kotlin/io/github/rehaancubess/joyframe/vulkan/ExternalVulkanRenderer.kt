@@ -17,7 +17,8 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
     private val owner = Thread.currentThread()
     private var closed = false
     private var assetKey: String? = null
-    private var meshes = emptyMap<String, Long>()
+    private var slices = emptyMap<String, MeshSlice>()
+    private var bank = 0L
 
     companion object {
         /**
@@ -55,24 +56,21 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
     fun prepareAssets(assets: GpuSceneAssets) {
         checkOwner()
         if (assetKey == assets.cacheKey) return
-        val staged = LinkedHashMap<String, Long>()
-        try {
-            for ((id, mesh) in assets.meshes) {
-                if (mesh.indices.isEmpty()) continue
-                val vertices = FloatArray(mesh.positions.size * 3)
-                mesh.positions.forEachIndexed { i, v ->
-                    vertices[i * 3] = v.x
-                    vertices[i * 3 + 1] = v.y
-                    vertices[i * 3 + 2] = v.z
-                }
-                staged[id] = NativeVulkan.upload(handle, vertices, mesh.indices.toIntArray())
+        val packed = packMeshes(assets)
+        // Compile only material variants needed by this asset bank (including faded opaque).
+        for (material in assets.materials.values) {
+            val variant = materialVariant(material, 1f)
+            NativeVulkan.prewarm(handle, variant.blend, variant.cull, variant.depthWrite)
+            if (material.blendMode == GpuBlendMode.Opaque) {
+                val faded = materialVariant(material, 0.5f)
+                NativeVulkan.prewarm(handle, faded.blend, faded.cull, faded.depthWrite)
             }
-        } catch (t: Throwable) {
-            staged.values.forEach { NativeVulkan.releaseMesh(handle, it) }
-            throw t
         }
-        meshes.values.forEach { NativeVulkan.releaseMesh(handle, it) }
-        meshes = staged
+        val staged = if (packed.indices.isEmpty()) 0L
+            else NativeVulkan.upload(handle, packed.vertices, packed.indices)
+        if (bank != 0L) NativeVulkan.releaseMesh(handle, bank)
+        bank = staged
+        slices = packed.slices
         assetKey = assets.cacheKey
     }
 
@@ -98,8 +96,10 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         val draws = collectDraws(frame, camera, vp)
         NativeVulkan.viewport(commandBuffer, x, y, width, height)
         for (draw in draws) {
-            NativeVulkan.draw(handle, commandBuffer, meshes.getValue(draw.meshId),
-                draw.first, draw.count, draw.push, draw.blend, draw.cull, draw.depthWrite)
+            val slice = slices.getValue(draw.meshId)
+            NativeVulkan.draw(handle, commandBuffer, bank,
+                slice.firstIndex + draw.first, draw.count, slice.baseVertex,
+                draw.push, draw.blend, draw.cull, draw.depthWrite)
         }
     }
 
@@ -108,59 +108,10 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         checkOwner()
         // Caller guarantees device/queue and recorded buffers no longer use these resources.
         NativeVulkan.destroy(handle)
-        meshes = emptyMap()
+        bank = 0L
+        slices = emptyMap()
         closed = true
     }
-}
-
-internal data class FlatDraw(
-    val meshId: String, val first: Int, val count: Int, val push: FloatArray,
-    val blend: Int, val cull: Int, val depthWrite: Boolean, val distance: Float,
-)
-
-internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera, vp: FloatArray): List<FlatDraw> {
-    val opaque = ArrayList<FlatDraw>()
-    val transparent = ArrayList<FlatDraw>()
-    for (instance in frame.instances) {
-        if (!instance.visible || instance.opacity <= 0f) continue
-        val world = instance.interpolatedTransform()
-        val delta = world.translation - camera.eye
-        val distance = delta.dot(delta)
-        val opacity = instance.opacity.coerceIn(0f, 1f)
-        val flash = instance.hitFlash.coerceIn(0f, 1f)
-        for (part in frame.assets.models.getValue(instance.modelId).parts) {
-            val mesh = frame.assets.meshes.getValue(part.meshId)
-            val mvp = GpuDrawMatrices.multiply(vp, GpuDrawMatrices.model(world, part.localTransform))
-            for (primitive in mesh.primitives) {
-                if (primitive.indexCount == 0) continue
-                require(primitive.indexCount % 3 == 0) { "Vulkan flat backend requires triangles" }
-                val material = frame.assets.materials.getValue(
-                    part.materialSlot?.let(instance.materials::getValue) ?: primitive.materialId)
-                val fading = opacity < 0.995f && material.blendMode == GpuBlendMode.Opaque
-                val blend = if (fading) 1 else when (material.blendMode) {
-                    GpuBlendMode.Opaque -> 0
-                    GpuBlendMode.Alpha -> 1
-                    GpuBlendMode.Additive -> 2
-                }
-                val cull = when (material.cullMode) {
-                    GpuCullMode.None -> 0
-                    GpuCullMode.Back -> 1
-                    GpuCullMode.Front -> 2
-                }
-                val color = material.baseColor
-                val push = mvp.copyOf(20)
-                push[16] = color.red + (1f - color.red) * flash
-                push[17] = color.green + (1f - color.green) * flash
-                push[18] = color.blue + (1f - color.blue) * flash
-                push[19] = color.alpha * opacity
-                val item = FlatDraw(part.meshId, primitive.firstIndex, primitive.indexCount, push,
-                    blend, cull, material.depthWrite && !fading, distance)
-                if (blend == 0) opaque.add(item) else transparent.add(item)
-            }
-        }
-    }
-    transparent.sortByDescending { it.distance }
-    return opaque + transparent
 }
 
 private object NativeVulkan {
@@ -169,8 +120,9 @@ private object NativeVulkan {
                         vertexShader: ByteArray, fragmentShader: ByteArray): Long
     external fun upload(renderer: Long, vertices: FloatArray, indices: IntArray): Long
     external fun releaseMesh(renderer: Long, mesh: Long)
+    external fun prewarm(renderer: Long, blend: Int, cull: Int, depthWrite: Boolean)
     external fun viewport(command: Long, x: Int, y: Int, width: Int, height: Int)
-    external fun draw(renderer: Long, command: Long, mesh: Long, first: Int, count: Int,
+    external fun draw(renderer: Long, command: Long, mesh: Long, first: Int, count: Int, baseVertex: Int,
                       push: FloatArray, blend: Int, cull: Int, depthWrite: Boolean)
     external fun destroy(renderer: Long)
 }
