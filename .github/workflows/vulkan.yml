@@ -35,7 +35,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install pinned Android toolchain
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Build Vulkan module and run tests
         run: ./gradlew -Pjoyframe.vulkan=true :joyframe-vulkan:assembleDebug :joyframe-vulkan:testDebugUnitTest --stacktrace
       - name: Verify AAR packaging

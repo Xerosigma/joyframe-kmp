@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+CI checkpoint `3d842af`: PR run 49063204884 failed before Gradle at SDK installation (`Failed to find package 'platforms;android-37'`). Align all three Android modules with AGENTS.md and the existing CI platform 36; the sample also targets 36. No renderer build was attempted in that failed run.
+
 Multiview checkpoint `07bf8f7928a1f466e2594e0b014135be8abf02f3`: the exact current planner blob `ccb7f5b459512d0a434f0a5b2866a4523d9fa892`, with the same verified shared scene/water/math sources and platform quality fixture as the environment checkpoint, passed 14 isolated Kotlin/JVM smoke checks. New cases cover grouped instance offsets and shadow ranges, batch encoding/empty input, and two distinct eye matrices/frusta with a shared shadow matrix. Command: `kotlinc -Xmulti-platform *.kt -d smoke-stereo-classes && kotlin -classpath smoke-stereo-classes io.github.rehaancubess.joyframe.vulkan.SmokeKt`. The push and PR Verify toolkit runs for this head (49063089390 and 49063094450) were canceled; no Android build result. Native compilation, SPIR-V compilation and render tests remain outstanding.
 
 Instancing checkpoint: source adds vertex-rate instance records, native batch calls, state caching and opaque/shadow instancing while keeping ordered draws separate. The exact instancing planner blob e36e75fa88daee412c15a42f47516dd10b4d11c1 passed 13 isolated Kotlin smoke checks (previous 11 plus instance grouping/shadow ranges and native batch encoding/empty input). Native and shader execution unverified.
