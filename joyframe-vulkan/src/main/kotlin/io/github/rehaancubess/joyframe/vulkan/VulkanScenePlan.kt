@@ -269,3 +269,19 @@ internal fun encodeBatches(batches: List<DrawBatch>, slices: Map<String, MeshSli
     }
     return NativeBatches(commands, textures)
 }
+
+/** The multiview UBO is two std140 Frame records, left eye then right eye. */
+internal fun stereoUniforms(
+    frame: GpuSceneFrame, left: GpuCamera, right: GpuCamera,
+    leftFrustum: PerspectiveFrustum, rightFrustum: PerspectiveFrustum,
+    aspect: Float, lightVp: FloatArray?, shadowSize: Int,
+): FloatArray {
+    val leftVp = GpuDrawMatrices.vulkanViewProjection(left, aspect, leftFrustum)
+    val rightVp = GpuDrawMatrices.vulkanViewProjection(right, aspect, rightFrustum)
+    return frameUniforms(frame, left, leftVp, aspect, leftFrustum, lightVp, shadowSize) +
+        frameUniforms(frame, right, rightVp, aspect, rightFrustum, lightVp, shadowSize)
+}
+
+/** Multiview has one draw order; sort transparent objects from the midpoint of the eyes. */
+internal fun stereoSortCamera(left: GpuCamera, right: GpuCamera): GpuCamera =
+    left.copy(eye = (left.eye + right.eye) * 0.5f)

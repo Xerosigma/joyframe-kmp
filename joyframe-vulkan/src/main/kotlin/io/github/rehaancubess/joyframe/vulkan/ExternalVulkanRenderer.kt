@@ -16,6 +16,7 @@ import io.github.rehaancubess.joyframe.render.gpu.*
 class ExternalVulkanRenderer private constructor(private val handle: Long) : AutoCloseable {
     private val owner = Thread.currentThread()
     private var frameSlots = 0
+    private var multiview = false
     private var shadowSize = 1024
     private var generation = 0L
     private var slotSerial = LongArray(0)
@@ -32,6 +33,10 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
          * Handles must refer to the same live Vulkan device. The render pass/subpass must
          * have one color and one depth attachment with the specified sample count.
          * Positive-height viewport, forward Z, depth clear 1.0.
+         * For multiview=true the host must enable the Vulkan multiview device feature
+         * and supply a compatible render pass with view mask 0b11 (left layer 0/right 1).
+         * Array image views need at least two layers; framebuffer layers must be 1.
+         * For multiview=false the host must use a non-multiview pass.
          */
         fun create(
             context: Context,
@@ -44,6 +49,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             frameSlots: Int = 4,
             sampleCount: Int = 1,
             shadowSize: Int = 1024,
+            multiview: Boolean = false,
         ): ExternalVulkanRenderer {
             require(physicalDevice != 0L && device != 0L && renderPass != 0L)
             require(queue != 0L && queueFamilyIndex >= 0 && frameSlots in 1..64)
@@ -52,12 +58,16 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             fun shader(name: String) = context.assets.open("shaders/$name.spv").use { it.readBytes() }
             val renderer = ExternalVulkanRenderer(NativeVulkan.create(
                 physicalDevice, device, renderPass, subpass, sampleCount, queue, queueFamilyIndex, frameSlots, shadowSize,
-                shader("joyframe_vulkan_flat.vert"), shader("joyframe_vulkan_flat.frag"),
-                shader("joyframe_vulkan_sky.vert"), shader("joyframe_vulkan_sky.frag"),
+                multiview,
+                shader(if (multiview) "joyframe_vulkan_multiview.vert" else "joyframe_vulkan_flat.vert"),
+                shader(if (multiview) "joyframe_vulkan_multiview.frag" else "joyframe_vulkan_flat.frag"),
+                shader("joyframe_vulkan_sky.vert"),
+                shader(if (multiview) "joyframe_vulkan_sky_multiview.frag" else "joyframe_vulkan_sky.frag"),
                 shader("joyframe_vulkan_shadow.vert"), shader("joyframe_vulkan_shadow.frag"),
             ))
             try {
                 renderer.frameSlots = frameSlots
+                renderer.multiview = multiview
                 renderer.shadowSize = shadowSize
                 renderer.slotSerial = LongArray(frameSlots)
                 renderer.whiteTexture = NativeVulkan.uploadTexture(renderer.handle, 1, 1,
@@ -144,16 +154,43 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         frustum: PerspectiveFrustum? = null,
         shadows: Boolean = true,
     ): PreparedView {
+        check(!multiview) { "Use prepareStereoView for a multiview renderer" }
         val view = planView(frame, commandBuffer, width, height, frameSlot, camera, frustum, shadows)
-        if (shadows && frame.lights.any { it.castsShadow }) {
-            NativeVulkan.beginShadow(handle, commandBuffer, frameSlot)
-            try {
-                recordBatches(view, commandBuffer, true)
-            } finally {
-                NativeVulkan.endShadow(commandBuffer)
-            }
-        }
+        recordShadow(view, shadows && frame.lights.any { it.castsShadow })
         return view
+    }
+
+    /**
+     * Prepare both eyes in one command buffer, with one shared shadow pass and instance plan.
+     * The host must begin its two-layer multiview color/depth pass before renderPrepared.
+     * Transparent draws use a common midpoint ordering, not an independently sorted list per eye.
+     */
+    fun prepareStereoView(
+        frame: GpuSceneFrame, commandBuffer: Long, width: Int, height: Int, frameSlot: Int,
+        left: GpuCamera, right: GpuCamera,
+        leftFrustum: PerspectiveFrustum, rightFrustum: PerspectiveFrustum,
+        shadows: Boolean = true,
+    ): PreparedView {
+        checkOwner()
+        check(multiview) { "Create a multiview renderer first" }
+        checkPlanInputs(frame, commandBuffer, width, height, frameSlot)
+        val lightVp = lightProjection(frame, shadows)
+        val uniforms = stereoUniforms(frame, left, right, leftFrustum, rightFrustum,
+            width.toFloat() / height, lightVp, shadowSize)
+        val view = preparePlan(frame, commandBuffer, width, height, frameSlot,
+            stereoSortCamera(left, right), uniforms)
+        recordShadow(view, lightVp != null)
+        return view
+    }
+
+    private fun recordShadow(view: PreparedView, enabled: Boolean) {
+        if (!enabled) return
+        NativeVulkan.beginShadow(handle, view.command, view.slot)
+        try {
+            recordBatches(view, view.command, true)
+        } finally {
+            NativeVulkan.endShadow(view.command)
+        }
     }
 
     private fun planView(
@@ -161,21 +198,35 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         camera: GpuCamera, frustum: PerspectiveFrustum?, shadows: Boolean,
     ): PreparedView {
         checkOwner()
+        check(!multiview) { "Use prepareStereoView for a multiview renderer" }
+        checkPlanInputs(frame, commandBuffer, width, height, frameSlot)
+        val aspect = width.toFloat() / height
+        val vp = GpuDrawMatrices.vulkanViewProjection(camera, aspect, frustum)
+        val uniforms = frameUniforms(frame, camera, vp, aspect, frustum,
+            lightProjection(frame, shadows), shadowSize)
+        return preparePlan(frame, commandBuffer, width, height, frameSlot, camera, uniforms)
+    }
+
+    private fun checkPlanInputs(frame: GpuSceneFrame, commandBuffer: Long, width: Int,
+                                height: Int, frameSlot: Int) {
         require(commandBuffer != 0L && width > 0 && height > 0)
         require(frameSlot in 0 until frameSlots)
         check(assetKey == frame.assets.cacheKey) { "Call prepareAssets before recording" }
-        val aspect = width.toFloat() / height
-        val vp = GpuDrawMatrices.vulkanViewProjection(camera, aspect, frustum)
-        val lightVp = if (shadows) frame.lights.firstOrNull { it.castsShadow }?.let {
-            // Shared scene target, rather than a different focus for each stereo eye.
+    }
+
+    private fun lightProjection(frame: GpuSceneFrame, shadows: Boolean): FloatArray? =
+        if (shadows) frame.lights.firstOrNull { it.castsShadow }?.let {
             GpuDrawMatrices.vulkanShadowViewProjection(it.direction, frame.camera.target, shadowSize)
         } else null
-        val batches = instancePlan(collectDraws(frame, camera))
+
+    private fun preparePlan(frame: GpuSceneFrame, commandBuffer: Long, width: Int, height: Int,
+                            frameSlot: Int, sortCamera: GpuCamera, uniforms: FloatArray): PreparedView {
+        val batches = instancePlan(collectDraws(frame, sortCamera))
         val serial = ++nextSerial
-        slotSerial[frameSlot] = serial
-        NativeVulkan.updateFrame(handle, frameSlot, frameUniforms(frame, camera, vp, aspect,
-            frustum, lightVp, shadowSize))
+        slotSerial[frameSlot] = 0L
+        NativeVulkan.updateFrame(handle, frameSlot, uniforms)
         NativeVulkan.updateInstances(handle, frameSlot, batches.instances)
+        slotSerial[frameSlot] = serial
         return PreparedView(this, commandBuffer, frameSlot, serial, generation, width, height, batches)
     }
 
@@ -229,7 +280,7 @@ private object NativeVulkan {
     init { System.loadLibrary("joyframe_vulkan") }
     external fun create(physical: Long, device: Long, pass: Long, subpass: Int, samples: Int,
                         queue: Long, queueFamilyIndex: Int, frameSlots: Int, shadowSize: Int,
-                        vertexShader: ByteArray, fragmentShader: ByteArray,
+                        multiview: Boolean, vertexShader: ByteArray, fragmentShader: ByteArray,
                         skyVertex: ByteArray, skyFragment: ByteArray,
                         shadowVertex: ByteArray, shadowFragment: ByteArray): Long
     external fun upload(renderer: Long, vertices: FloatArray, indices: IntArray): Long

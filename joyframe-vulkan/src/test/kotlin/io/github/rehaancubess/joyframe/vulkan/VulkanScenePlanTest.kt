@@ -123,6 +123,24 @@ class VulkanScenePlanTest {
         assertTrue(instancePlan(emptyList()).instances.isEmpty())
     }
 
+    @Test fun multiviewUniformsHaveIndependentEyesAndSharedShadowProjection() {
+        val left = camera.copy(eye = Vec3(-0.03f,0f,0f), target = Vec3(-0.03f,0f,-1f))
+        val right = camera.copy(eye = Vec3(0.03f,0f,0f), target = Vec3(0.03f,0f,-1f))
+        val f = io.github.rehaancubess.joyframe.render.PerspectiveFrustum(-1f,0.9f,-1f,1f,0.1f,100f)
+        val g = f.copy(leftTan = -0.9f, rightTan = 1f)
+        val frame = GpuSceneFrame(assets, camera, SceneEnvironment(), emptyList(), emptyList(), 0, 3f)
+        val light = GpuDrawMatrices.vulkanShadowViewProjection(Vec3(0f,-1f,0f), Vec3.ZERO, 1024)
+        val both = stereoUniforms(frame, left, right, f, g, 1f, light, 1024)
+        assertEquals(2 * FRAME_FLOATS, both.size)
+        assertEquals(-0.03f, both[16], 0f)
+        assertEquals(0.03f, both[FRAME_FLOATS + 16], 0f)
+        assertEquals(-1f, both[80], 0f)
+        assertEquals(-0.9f, both[FRAME_FLOATS + 80], 0f)
+        assertArrayEquals(light, both.copyOfRange(48,64), 0f)
+        assertArrayEquals(light, both.copyOfRange(FRAME_FLOATS+48,FRAME_FLOATS+64), 0f)
+        assertEquals(Vec3.ZERO, stereoSortCamera(left,right).eye)
+    }
+
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {
         assertEquals(MaterialVariant(0, 0, true), materialVariant(solid, 1f))
         assertEquals(MaterialVariant(1, 0, false), materialVariant(solid, 0.4f))

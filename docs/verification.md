@@ -2,7 +2,9 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
-Instancing checkpoint: source adds vertex-rate instance records, native batch calls, state caching and opaque/shadow instancing while keeping ordered draws separate. New planner tests authored; native and shader execution unverified.
+Multiview source checkpoint: two eye-specific uniform records, generated multiview shader variants, common midpoint draw ordering and one shadow pass per stereo view. Native compilation and render tests are still outstanding.
+
+Instancing checkpoint: source adds vertex-rate instance records, native batch calls, state caching and opaque/shadow instancing while keeping ordered draws separate. The exact instancing planner blob e36e75fa88daee412c15a42f47516dd10b4d11c1 passed 13 isolated Kotlin smoke checks (previous 11 plus instance grouping/shadow ranges and native batch encoding/empty input). Native and shader execution unverified.
 
 Resource optimization checkpoint: device-local geometry transfer, persistently mapped frame uniforms and capability-gated mip generation. Native compilation and execution still unverified; earlier Kotlin evidence does not cover these changes.
 

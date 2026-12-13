@@ -97,6 +97,7 @@ struct Renderer {
     VkSampler shadowSampler = VK_NULL_HANDLE;
     VkFormat shadowFormat = VK_FORMAT_UNDEFINED;
     uint32_t shadowSize;
+    uint32_t viewCount;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkQueue queue;
     uint32_t queueFamily, slotCount;
@@ -112,9 +113,9 @@ struct Renderer {
     jlong nextMesh = 1;
 
     Renderer(VkPhysicalDevice p, VkDevice d, VkRenderPass rp, uint32_t s, VkSampleCountFlagBits ms,
-             VkQueue q, uint32_t family, uint32_t slots, uint32_t shadowResolution)
+             VkQueue q, uint32_t family, uint32_t slots, uint32_t shadowResolution, bool multiview)
       : physical(p), device(d), pass(rp), subpass(s), samples(ms), shadowSize(shadowResolution),
-        queue(q), queueFamily(family), slotCount(slots) {}
+        viewCount(multiview ? 2 : 1), queue(q), queueFamily(family), slotCount(slots) {}
     ~Renderer() {
         meshes.clear();
         for (auto& kv : pipelines) vkDestroyPipeline(device, kv.second, nullptr);
@@ -185,13 +186,14 @@ struct Renderer {
         VkDescriptorPoolCreateInfo fp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         fp.maxSets = slotCount; fp.poolSizeCount = 2; fp.pPoolSizes = frameSizes;
         check(vkCreateDescriptorPool(device, &fp, nullptr, &framePool), "vkCreateDescriptorPool(frame)");
-        std::array<float, FRAME_FLOATS> empty{};
+        std::vector<float> empty(FRAME_FLOATS * viewCount, 0.f);
+        const VkDeviceSize uniformBytes = empty.size() * sizeof(float);
         for (uint32_t i = 0; i < slotCount; ++i) {
             auto slot = std::make_unique<FrameSlot>(device);
-            upload(slot->uniform, empty.data(), sizeof(empty), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+            upload(slot->uniform, empty.data(), uniformBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
             makeShadowTarget(*slot);
             slot->set = allocateSet(framePool, frameLayout);
-            VkDescriptorBufferInfo info{slot->uniform.buffer, 0, sizeof(empty)};
+            VkDescriptorBufferInfo info{slot->uniform.buffer, 0, uniformBytes};
             VkDescriptorImageInfo shadowInfo{shadowSampler, slot->shadowView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
             VkWriteDescriptorSet writes[2]{};
             for (auto& write : writes) {
@@ -357,7 +359,7 @@ struct Renderer {
     }
     void writeFrame(uint32_t slot, const float* data) {
         auto& buffer = frames.at(slot)->uniform;
-        std::memcpy(buffer.mapped, data, FRAME_FLOATS * sizeof(float));
+        std::memcpy(buffer.mapped, data, FRAME_FLOATS * viewCount * sizeof(float));
     }
     void writeInstances(uint32_t slotIndex, const float* data, size_t count) {
         auto& slot = *frames.at(slotIndex);
@@ -588,11 +590,11 @@ struct Renderer {
 #define JNI_METHOD(name) Java_io_github_rehaancubess_joyframe_vulkan_NativeVulkan_##name
 extern "C" {
 JNIEXPORT jlong JNICALL JNI_METHOD(create)(JNIEnv* env, jobject, jlong physical, jlong device,
-    jlong pass, jint subpass, jint samples, jlong queue, jint family, jint slots, jint shadowSize, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf, jbyteArray shv, jbyteArray shf) {
+    jlong pass, jint subpass, jint samples, jlong queue, jint family, jint slots, jint shadowSize, jboolean multiview, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf, jbyteArray shv, jbyteArray shf) {
     try {
         auto r = std::make_unique<Renderer>(from<VkPhysicalDevice>(physical), from<VkDevice>(device),
             from<VkRenderPass>(pass), static_cast<uint32_t>(subpass), static_cast<VkSampleCountFlagBits>(samples),
-            from<VkQueue>(queue), static_cast<uint32_t>(family), static_cast<uint32_t>(slots), static_cast<uint32_t>(shadowSize));
+            from<VkQueue>(queue), static_cast<uint32_t>(family), static_cast<uint32_t>(slots), static_cast<uint32_t>(shadowSize), multiview == JNI_TRUE);
         r->init(env, vs, fs, sv, sf, shv, shf);
         return to(r.release());
     } catch (const std::exception& e) { report(env, e); return 0; }
@@ -643,11 +645,13 @@ JNIEXPORT void JNICALL JNI_METHOD(releaseTexture)(JNIEnv*, jobject, jlong render
 }
 JNIEXPORT void JNICALL JNI_METHOD(updateFrame)(JNIEnv* env, jobject, jlong renderer, jint slot, jfloatArray uniforms) {
     try {
-        require(slot >= 0 && env->GetArrayLength(uniforms) == FRAME_FLOATS, "Invalid frame uniforms");
-        std::array<float, FRAME_FLOATS> data{};
-        env->GetFloatArrayRegion(uniforms, 0, FRAME_FLOATS, data.data());
+        auto& r = *from<Renderer*>(renderer);
+        const auto count = static_cast<jsize>(FRAME_FLOATS * r.viewCount);
+        require(slot >= 0 && env->GetArrayLength(uniforms) == count, "Invalid frame uniforms");
+        std::array<float, FRAME_FLOATS * 2> data{};
+        env->GetFloatArrayRegion(uniforms, 0, count, data.data());
         require(!env->ExceptionCheck(), "Frame uniform read failed");
-        from<Renderer*>(renderer)->writeFrame(static_cast<uint32_t>(slot), data.data());
+        r.writeFrame(static_cast<uint32_t>(slot), data.data());
     } catch (const std::exception& e) { report(env, e); }
 }
 JNIEXPORT void JNICALL JNI_METHOD(updateInstances)(JNIEnv* env, jobject, jlong renderer, jint slot, jfloatArray instances) {
