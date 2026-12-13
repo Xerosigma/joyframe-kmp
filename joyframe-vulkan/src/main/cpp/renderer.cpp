@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <jni.h>
 #include <vulkan/vulkan.h>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -34,8 +35,10 @@ struct Buffer {
     VkDevice device;
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    void* mapped = nullptr;
     explicit Buffer(VkDevice d) : device(d) {}
     ~Buffer() {
+        if (mapped) vkUnmapMemory(device, memory);
         if (buffer) vkDestroyBuffer(device, buffer, nullptr);
         if (memory) vkFreeMemory(device, memory, nullptr);
     }
@@ -173,9 +176,9 @@ struct Renderer {
         check(vkCreateCommandPool(device, &cp, nullptr, &uploads), "vkCreateCommandPool");
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         si.magFilter = si.minFilter = VK_FILTER_LINEAR;
-        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        si.maxLod = 0.f;
+        si.maxLod = VK_LOD_CLAMP_NONE;
         check(vkCreateSampler(device, &si, nullptr, &sampler), "vkCreateSampler");
         initShadowPass();
         VkDescriptorPoolSize frameSizes[] = {
@@ -188,7 +191,7 @@ struct Renderer {
         std::array<float, FRAME_FLOATS> empty{};
         for (uint32_t i = 0; i < slotCount; ++i) {
             auto slot = std::make_unique<FrameSlot>(device);
-            upload(slot->uniform, empty.data(), sizeof(empty), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            upload(slot->uniform, empty.data(), sizeof(empty), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
             makeShadowTarget(*slot);
             slot->set = allocateSet(framePool, frameLayout);
             VkDescriptorBufferInfo info{slot->uniform.buffer, 0, sizeof(empty)};
@@ -357,11 +360,51 @@ struct Renderer {
     }
     void writeFrame(uint32_t slot, const float* data) {
         auto& buffer = frames.at(slot)->uniform;
-        void* mapped = nullptr;
-        const auto bytes = FRAME_FLOATS * sizeof(float);
-        check(vkMapMemory(device, buffer.memory, 0, bytes, 0, &mapped), "vkMapMemory(frame)");
-        std::memcpy(mapped, data, bytes);
-        vkUnmapMemory(device, buffer.memory);
+        std::memcpy(buffer.mapped, data, FRAME_FLOATS * sizeof(float));
+    }
+    // Shared host-visible staging and device-local destination allocation.
+    void allocateBuffer(Buffer& dst, VkDeviceSize size, VkBufferUsageFlags usage,
+                        VkMemoryPropertyFlags flags) {
+        require(size > 0, "Empty Vulkan buffer");
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = size; bi.usage = usage; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        check(vkCreateBuffer(device, &bi, nullptr, &dst.buffer), "vkCreateBuffer");
+        VkMemoryRequirements req{};
+        vkGetBufferMemoryRequirements(device, dst.buffer, &req);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = req.size; ai.memoryTypeIndex = memoryType(req.memoryTypeBits, flags);
+        check(vkAllocateMemory(device, &ai, nullptr, &dst.memory), "vkAllocateMemory");
+        check(vkBindBufferMemory(device, dst.buffer, dst.memory, 0), "vkBindBufferMemory");
+    }
+    void uploadGeometry(Mesh& dst, const void* vertices, VkDeviceSize vertexBytes,
+                        const void* indices, VkDeviceSize indexBytes) {
+        Buffer staging(device);
+        const VkDeviceSize total = vertexBytes + indexBytes;
+        allocateBuffer(staging, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(vkMapMemory(device, staging.memory, 0, total, 0, &staging.mapped), "vkMapMemory(geometry)");
+        std::memcpy(staging.mapped, vertices, static_cast<size_t>(vertexBytes));
+        std::memcpy(static_cast<uint8_t*>(staging.mapped) + vertexBytes, indices, static_cast<size_t>(indexBytes));
+        allocateBuffer(dst.vertex, vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        allocateBuffer(dst.index, indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        submitImmediate([&](VkCommandBuffer cb) {
+            VkBufferCopy vertexCopy{0, 0, vertexBytes}, indexCopy{vertexBytes, 0, indexBytes};
+            vkCmdCopyBuffer(cb, staging.buffer, dst.vertex.buffer, 1, &vertexCopy);
+            vkCmdCopyBuffer(cb, staging.buffer, dst.index.buffer, 1, &indexCopy);
+            VkBufferMemoryBarrier barriers[2]{};
+            for (auto& barrier : barriers) {
+                barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.size = VK_WHOLE_SIZE;
+            }
+            barriers[0].buffer = dst.vertex.buffer; barriers[0].dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            barriers[1].buffer = dst.index.buffer; barriers[1].dstAccessMask = VK_ACCESS_INDEX_READ_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                0, 0, nullptr, 2, barriers, 0, nullptr);
+        });
     }
     std::unique_ptr<Texture> makeTexture(uint32_t width, uint32_t height, const void* rgba, VkDeviceSize bytes) {
         auto tex = std::make_unique<Texture>(device);
@@ -369,9 +412,18 @@ struct Renderer {
         upload(staging, rgba, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = VK_FORMAT_R8G8B8A8_UNORM;
-        ci.extent = {width, height, 1}; ci.mipLevels = 1; ci.arrayLayers = 1;
+        VkFormatProperties formatProps{};
+        vkGetPhysicalDeviceFormatProperties(physical, ci.format, &formatProps);
+        const auto blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        uint32_t mipLevels = 1;
+        if ((formatProps.optimalTilingFeatures & blit) == blit) {
+            for (uint32_t dim = std::max(width, height); dim > 1; dim >>= 1) ++mipLevels;
+        }
+        ci.extent = {width, height, 1}; ci.mipLevels = mipLevels; ci.arrayLayers = 1;
         ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (mipLevels > 1) ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         check(vkCreateImage(device, &ci, nullptr, &tex->image), "vkCreateImage");
         VkMemoryRequirements req{};
@@ -383,7 +435,7 @@ struct Renderer {
         check(vkBindImageMemory(device, tex->image, tex->memory, 0), "vkBindImageMemory");
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = tex->image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = ci.format;
-        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
         check(vkCreateImageView(device, &vi, nullptr, &tex->view), "vkCreateImageView");
         tex->pool = makePool(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1);
         tex->set = allocateSet(tex->pool, textureLayout);
@@ -393,80 +445,53 @@ struct Renderer {
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo = &info;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
 
-        VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ca.commandPool = uploads; ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ca.commandBufferCount = 1;
-        VkCommandBuffer cb = VK_NULL_HANDLE;
-        VkFence fence = VK_NULL_HANDLE;
-        bool submitted = false;
-        try {
-            check(vkAllocateCommandBuffers(device, &ca, &cb), "vkAllocateCommandBuffers(upload)");
-            VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-            check(vkCreateFence(device, &fi, nullptr, &fence), "vkCreateFence(upload)");
-            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            check(vkBeginCommandBuffer(cb, &begin), "vkBeginCommandBuffer(upload)");
-            VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = tex->image; barrier.subresourceRange = vi.subresourceRange;
-            barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &barrier);
+        submitImmediate([&](VkCommandBuffer cb) {
+            auto transition = [&](uint32_t first, uint32_t count, VkImageLayout oldLayout,
+                                  VkImageLayout newLayout, VkAccessFlags src, VkAccessFlags dst,
+                                  VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage) {
+                VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                barrier.oldLayout = oldLayout; barrier.newLayout = newLayout;
+                barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.image = tex->image;
+                barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, 1};
+                barrier.srcAccessMask = src; barrier.dstAccessMask = dst;
+                vkCmdPipelineBarrier(cb, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            };
+            transition(0, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.imageExtent = {width, height, 1};
             vkCmdCopyBufferToImage(cb, staging.buffer, tex->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-            barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &barrier);
-            check(vkEndCommandBuffer(cb), "vkEndCommandBuffer(upload)");
-            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-            submit.commandBufferCount = 1; submit.pCommandBuffers = &cb;
-            check(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit(upload)");
-            submitted = true;
-            check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences(upload)");
-            submitted = false;
-        } catch (...) {
-            // On device loss the host must tear down the session. On other wait errors
-            // attempt to retire submitted work before releasing upload resources.
-            if (submitted) vkQueueWaitIdle(queue);
-            if (fence) vkDestroyFence(device, fence, nullptr);
-            if (cb) vkFreeCommandBuffers(device, uploads, 1, &cb);
-            throw;
-        }
-        vkDestroyFence(device, fence, nullptr);
-        vkFreeCommandBuffers(device, uploads, 1, &cb);
+            int32_t w = static_cast<int32_t>(width), h = static_cast<int32_t>(height);
+            for (uint32_t level = 1; level < mipLevels; ++level) {
+                transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                int32_t nextW = std::max(1, w / 2), nextH = std::max(1, h / 2);
+                VkImageBlit blitRegion{};
+                blitRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+                blitRegion.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+                blitRegion.srcOffsets[1] = {w, h, 1};
+                blitRegion.dstOffsets[1] = {nextW, nextH, 1};
+                vkCmdBlitImage(cb, tex->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    tex->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blitRegion, VK_FILTER_LINEAR);
+                transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                w = nextW; h = nextH;
+            }
+            transition(mipLevels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        });
         return tex;
     }
-    void upload(Buffer& dst, const void* bytes, VkDeviceSize size, VkBufferUsageFlags usage) {
-        require(size > 0, "Empty Vulkan buffer");
-        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size = size;
-        bi.usage = usage;
-        bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        check(vkCreateBuffer(device, &bi, nullptr, &dst.buffer), "vkCreateBuffer");
-        VkMemoryRequirements req{};
-        vkGetBufferMemoryRequirements(device, dst.buffer, &req);
-        VkPhysicalDeviceMemoryProperties props{};
-        vkGetPhysicalDeviceMemoryProperties(physical, &props);
-        uint32_t type = props.memoryTypeCount;
-        const auto flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
-            if ((req.memoryTypeBits & (1u << i)) && (props.memoryTypes[i].propertyFlags & flags) == flags) {
-                type = i; break;
-            }
-        }
-        require(type < props.memoryTypeCount, "No coherent host-visible Vulkan buffer memory");
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        ai.allocationSize = req.size;
-        ai.memoryTypeIndex = type;
-        check(vkAllocateMemory(device, &ai, nullptr, &dst.memory), "vkAllocateMemory");
-        check(vkBindBufferMemory(device, dst.buffer, dst.memory, 0), "vkBindBufferMemory");
-        void* mapped = nullptr;
-        check(vkMapMemory(device, dst.memory, 0, size, 0, &mapped), "vkMapMemory");
-        std::memcpy(mapped, bytes, static_cast<size_t>(size));
-        vkUnmapMemory(device, dst.memory);
+    void upload(Buffer& dst, const void* bytes, VkDeviceSize size, VkBufferUsageFlags usage, bool persistent = false) {
+        allocateBuffer(dst, size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(vkMapMemory(device, dst.memory, 0, size, 0, &dst.mapped), "vkMapMemory");
+        std::memcpy(dst.mapped, bytes, static_cast<size_t>(size));
+        if (!persistent) { vkUnmapMemory(device, dst.memory); dst.mapped = nullptr; }
     }
     VkPipeline pipeline(int blend, int cull, bool depthWrite, bool sky = false, bool shadow = false) {
         require(blend >= 0 && blend <= 2 && cull >= 0 && cull <= 2, "Invalid pipeline variant");
@@ -558,8 +583,7 @@ JNIEXPORT jlong JNICALL JNI_METHOD(upload)(JNIEnv* env, jobject, jlong renderer,
         for (auto idx : i) require(idx >= 0 && static_cast<uint32_t>(idx) < static_cast<uint32_t>(vcount) / VERTEX_FLOATS, "Index outside vertex buffer");
         static_assert(sizeof(jint) == sizeof(uint32_t));
         auto m = std::make_unique<Mesh>(r.device);
-        r.upload(m->vertex, v.data(), v.size() * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-        r.upload(m->index, i.data(), i.size() * sizeof(jint), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        r.uploadGeometry(*m, v.data(), v.size() * sizeof(float), i.data(), i.size() * sizeof(jint));
         m->count = static_cast<uint32_t>(icount);
         m->vertexCount = static_cast<uint32_t>(vcount) / VERTEX_FLOATS;
         auto id = r.nextMesh++;
