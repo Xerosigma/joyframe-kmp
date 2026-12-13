@@ -4,6 +4,9 @@ package io.github.rehaancubess.joyframe.render.gpu
 import io.github.rehaancubess.joyframe.render.PerspectiveFrustum
 import io.github.rehaancubess.joyframe.render.math.DepthRange
 import io.github.rehaancubess.joyframe.render.math.Mat
+import io.github.rehaancubess.joyframe.render.math.Vec3
+import kotlin.math.abs
+import kotlin.math.floor
 
 /** Backend-neutral access to the renderer's existing transform conventions. */
 object GpuDrawMatrices {
@@ -35,6 +38,27 @@ object GpuDrawMatrices {
 
     fun viewBasis(camera: GpuCamera): FloatArray =
         FloatArray(16).also { Mat.lookAt(camera.eye, camera.target, camera.up, it) }
+
+    /**
+     * Directional shadow projection in the same units as Joyframe's GL backend.
+     * Snap the light-space origin to texels, not to the moving eye.
+     */
+    fun vulkanShadowViewProjection(direction: Vec3, focus: Vec3, size: Int): FloatArray {
+        require(size > 0)
+        val forward = direction.normalized().let { if (it.length() < 1e-5f) Vec3(0f, -1f, 0f) else it }
+        val up = if (abs(forward.y) > 0.985f) Vec3(0f, 0f, 1f) else Vec3.UP
+        val extent = 1_250f
+        val distance = 2_400f
+        val view = FloatArray(16)
+        Mat.lookAt(focus - forward * distance, focus, up, view)
+        val texel = 2f * extent / size
+        view[12] = floor(view[12] / texel + 0.5f) * texel
+        view[13] = floor(view[13] / texel + 0.5f) * texel
+        val projection = FloatArray(16)
+        Mat.orthographic(extent, extent, 1f, distance * 2f, DepthRange.ZeroToOne, projection)
+        projection[5] *= -1f
+        return multiply(projection, view)
+    }
 
     fun model(instance: Transform3D, local: Transform3D): FloatArray {
         val a = FloatArray(16)

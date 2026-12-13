@@ -82,6 +82,27 @@ class VulkanScenePlanTest {
         assertEquals(0f, uniforms[66], 0f)
     }
 
+    @Test fun shadowDepthAndCasterSelection() {
+        val light = DirectionalLight(Vec3(0f,-1f,0f))
+        val matrix = GpuDrawMatrices.vulkanShadowViewProjection(light.direction, Vec3.ZERO, 1024)
+        fun depth(y: Float): Float = matrix[6] * y + matrix[14]
+        assertEquals(0.5f, depth(0f), 0.001f)
+        assertTrue(depth(100f) < depth(0f))
+        val transform = Transform3D()
+        fun instance(id: String, kind: InstanceKind, material: String) = SceneInstance(id,
+            kind, "model", transform, transform, 1f, mapOf("paint" to material))
+        val frame = GpuSceneFrame(assets, camera, SceneEnvironment(), listOf(light), listOf(
+            instance("solid", InstanceKind.Static, "solid"),
+            instance("effect", InstanceKind.Effect, "solid"),
+            instance("alpha", InstanceKind.Dynamic, "alpha")), 0, 0f)
+        assertEquals(1, collectDraws(frame, camera).count { it.castsShadow })
+        val data = frameUniforms(frame, camera, GpuDrawMatrices.vulkanViewProjection(camera, 1f),
+            lightVp = matrix, shadowSize = 1024)
+        assertArrayEquals(matrix, data.copyOfRange(48,64), 0f)
+        assertEquals(1f / 1024f, data[64], 0f)
+        assertEquals(0.72f, data[66], 0f)
+    }
+
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {
         assertEquals(MaterialVariant(0, 0, true), materialVariant(solid, 1f))
         assertEquals(MaterialVariant(1, 0, false), materialVariant(solid, 0.4f))

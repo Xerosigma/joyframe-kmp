@@ -65,8 +65,19 @@ struct Texture {
 };
 struct FrameSlot {
     Buffer uniform;
+    VkDevice device;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    explicit FrameSlot(VkDevice d) : uniform(d) {}
+    VkImage shadow = VK_NULL_HANDLE;
+    VkDeviceMemory shadowMemory = VK_NULL_HANDLE;
+    VkImageView shadowView = VK_NULL_HANDLE;
+    VkFramebuffer shadowFramebuffer = VK_NULL_HANDLE;
+    explicit FrameSlot(VkDevice d) : uniform(d), device(d) {}
+    ~FrameSlot() {
+        if (shadowFramebuffer) vkDestroyFramebuffer(device, shadowFramebuffer, nullptr);
+        if (shadowView) vkDestroyImageView(device, shadowView, nullptr);
+        if (shadow) vkDestroyImage(device, shadow, nullptr);
+        if (shadowMemory) vkFreeMemory(device, shadowMemory, nullptr);
+    }
 };
 struct Renderer {
     VkPhysicalDevice physical;
@@ -76,6 +87,11 @@ struct Renderer {
     VkSampleCountFlagBits samples;
     VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
     VkShaderModule skyVert = VK_NULL_HANDLE, skyFrag = VK_NULL_HANDLE;
+    VkShaderModule shadowVert = VK_NULL_HANDLE, shadowFrag = VK_NULL_HANDLE;
+    VkRenderPass shadowPass = VK_NULL_HANDLE;
+    VkSampler shadowSampler = VK_NULL_HANDLE;
+    VkFormat shadowFormat = VK_FORMAT_UNDEFINED;
+    uint32_t shadowSize;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkQueue queue;
     uint32_t queueFamily, slotCount;
@@ -91,14 +107,17 @@ struct Renderer {
     jlong nextMesh = 1;
 
     Renderer(VkPhysicalDevice p, VkDevice d, VkRenderPass rp, uint32_t s, VkSampleCountFlagBits ms,
-             VkQueue q, uint32_t family, uint32_t slots)
-      : physical(p), device(d), pass(rp), subpass(s), samples(ms), queue(q), queueFamily(family), slotCount(slots) {}
+             VkQueue q, uint32_t family, uint32_t slots, uint32_t shadowResolution)
+      : physical(p), device(d), pass(rp), subpass(s), samples(ms), shadowSize(shadowResolution),
+        queue(q), queueFamily(family), slotCount(slots) {}
     ~Renderer() {
         meshes.clear();
         for (auto& kv : pipelines) vkDestroyPipeline(device, kv.second, nullptr);
         textures.clear();
         if (framePool) vkDestroyDescriptorPool(device, framePool, nullptr);
         frames.clear();
+        if (shadowPass) vkDestroyRenderPass(device, shadowPass, nullptr);
+        if (shadowSampler) vkDestroySampler(device, shadowSampler, nullptr);
         if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
         if (textureLayout) vkDestroyDescriptorSetLayout(device, textureLayout, nullptr);
         if (frameLayout) vkDestroyDescriptorSetLayout(device, frameLayout, nullptr);
@@ -108,6 +127,8 @@ struct Renderer {
         if (frag) vkDestroyShaderModule(device, frag, nullptr);
         if (skyVert) vkDestroyShaderModule(device, skyVert, nullptr);
         if (skyFrag) vkDestroyShaderModule(device, skyFrag, nullptr);
+        if (shadowVert) vkDestroyShaderModule(device, shadowVert, nullptr);
+        if (shadowFrag) vkDestroyShaderModule(device, shadowFrag, nullptr);
     }
     VkShaderModule shader(JNIEnv* env, jbyteArray code) {
         const auto size = env->GetArrayLength(code);
@@ -123,16 +144,23 @@ struct Renderer {
         check(vkCreateShaderModule(device, &ci, nullptr, &out), "vkCreateShaderModule");
         return out;
     }
-    void init(JNIEnv* env, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf) {
+    void init(JNIEnv* env, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf, jbyteArray shv, jbyteArray shf) {
         vert = shader(env, vs);
         frag = shader(env, fs);
         skyVert = shader(env, sv);
         skyFrag = shader(env, sf);
+        shadowVert = shader(env, shv);
+        shadowFrag = shader(env, shf);
         VkPushConstantRange range{};
         range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         range.size = DRAW_FLOATS * sizeof(float);
-        frameLayout = makeLayout(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT);
+        VkDescriptorSetLayoutBinding frameBindings[] = {
+            {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}
+        };
+        VkDescriptorSetLayoutCreateInfo fl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        fl.bindingCount = 2; fl.pBindings = frameBindings;
+        check(vkCreateDescriptorSetLayout(device, &fl, nullptr, &frameLayout), "vkCreateDescriptorSetLayout(frame)");
         textureLayout = makeLayout(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT);
         VkDescriptorSetLayout sets[] = {frameLayout, textureLayout};
         VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -149,20 +177,152 @@ struct Renderer {
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         si.maxLod = 0.f;
         check(vkCreateSampler(device, &si, nullptr, &sampler), "vkCreateSampler");
-        framePool = makePool(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slotCount);
+        initShadowPass();
+        VkDescriptorPoolSize frameSizes[] = {
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slotCount},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, slotCount}
+        };
+        VkDescriptorPoolCreateInfo fp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        fp.maxSets = slotCount; fp.poolSizeCount = 2; fp.pPoolSizes = frameSizes;
+        check(vkCreateDescriptorPool(device, &fp, nullptr, &framePool), "vkCreateDescriptorPool(frame)");
         std::array<float, FRAME_FLOATS> empty{};
         for (uint32_t i = 0; i < slotCount; ++i) {
             auto slot = std::make_unique<FrameSlot>(device);
             upload(slot->uniform, empty.data(), sizeof(empty), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            makeShadowTarget(*slot);
             slot->set = allocateSet(framePool, frameLayout);
             VkDescriptorBufferInfo info{slot->uniform.buffer, 0, sizeof(empty)};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = slot->set; write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; write.pBufferInfo = &info;
-            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            VkDescriptorImageInfo shadowInfo{shadowSampler, slot->shadowView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet writes[2]{};
+            for (auto& write : writes) {
+                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                write.dstSet = slot->set; write.descriptorCount = 1;
+            }
+            writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[0].pBufferInfo = &info;
+            writes[1].dstBinding = 1; writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[1].pImageInfo = &shadowInfo;
+            vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
             frames.push_back(std::move(slot));
         }
+        // Initialize layouts even for hosts using the no-shadow compatibility path.
+        submitImmediate([&](VkCommandBuffer cb) {
+            std::vector<VkImageMemoryBarrier> barriers;
+            for (const auto& slot : frames) {
+                VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.image = slot->shadow;
+                barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+                barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                barriers.push_back(barrier);
+            }
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(barriers.size()), barriers.data());
+        });
         pipeline(0, 0, false, true);
+        pipeline(0, 0, true, false, true);
+        pipeline(0, 1, true, false, true);
+    }
+    template<typename Record> void submitImmediate(Record record) {
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = uploads; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
+        VkCommandBuffer cb = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        bool submitted = false;
+        try {
+            check(vkAllocateCommandBuffers(device, &ai, &cb), "vkAllocateCommandBuffers(immediate)");
+            VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            check(vkCreateFence(device, &fi, nullptr, &fence), "vkCreateFence(immediate)");
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            check(vkBeginCommandBuffer(cb, &bi), "vkBeginCommandBuffer(immediate)");
+            record(cb);
+            check(vkEndCommandBuffer(cb), "vkEndCommandBuffer(immediate)");
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.commandBufferCount = 1; si.pCommandBuffers = &cb;
+            check(vkQueueSubmit(queue, 1, &si, fence), "vkQueueSubmit(immediate)");
+            submitted = true;
+            check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences(immediate)");
+            submitted = false;
+        } catch (...) {
+            if (submitted) vkQueueWaitIdle(queue);
+            if (fence) vkDestroyFence(device, fence, nullptr);
+            if (cb) vkFreeCommandBuffers(device, uploads, 1, &cb);
+            throw;
+        }
+        vkDestroyFence(device, fence, nullptr);
+        vkFreeCommandBuffers(device, uploads, 1, &cb);
+    }
+    void initShadowPass() {
+        for (auto format : {VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT}) {
+            VkFormatProperties props{};
+            vkGetPhysicalDeviceFormatProperties(physical, format, &props);
+            const auto required = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+            if ((props.optimalTilingFeatures & required) == required) { shadowFormat = format; break; }
+        }
+        require(shadowFormat != VK_FORMAT_UNDEFINED, "No sampleable depth attachment format");
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        require(shadowSize <= properties.limits.maxImageDimension2D &&
+            shadowSize <= properties.limits.maxFramebufferWidth && shadowSize <= properties.limits.maxFramebufferHeight,
+            "Shadow target exceeds device limits");
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = si.minFilter = VK_FILTER_NEAREST;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+        si.compareEnable = VK_TRUE; si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        check(vkCreateSampler(device, &si, nullptr, &shadowSampler), "vkCreateSampler(shadow)");
+        VkAttachmentDescription depth{};
+        depth.format = shadowFormat; depth.samples = VK_SAMPLE_COUNT_1_BIT;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth.initialLayout = depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sub{};
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sub.pDepthStencilAttachment = &ref;
+        VkSubpassDependency dependencies[2]{};
+        dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL; dependencies[0].dstSubpass = 0;
+        dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependencies[0].dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        dependencies[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependencies[1].srcSubpass = 0; dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        dependencies[1].srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependencies[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        // Not framebuffer-local: scene fragments sample arbitrary shadow-map coordinates.
+        VkRenderPassCreateInfo ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        ci.attachmentCount = 1; ci.pAttachments = &depth;
+        ci.subpassCount = 1; ci.pSubpasses = &sub;
+        ci.dependencyCount = 2; ci.pDependencies = dependencies;
+        check(vkCreateRenderPass(device, &ci, nullptr, &shadowPass), "vkCreateRenderPass(shadow)");
+    }
+    void makeShadowTarget(FrameSlot& slot) {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D; ci.format = shadowFormat;
+        ci.extent = {shadowSize, shadowSize, 1}; ci.mipLevels = 1; ci.arrayLayers = 1;
+        ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        check(vkCreateImage(device, &ci, nullptr, &slot.shadow), "vkCreateImage(shadow)");
+        VkMemoryRequirements req{};
+        vkGetImageMemoryRequirements(device, slot.shadow, &req);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = req.size;
+        ai.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        check(vkAllocateMemory(device, &ai, nullptr, &slot.shadowMemory), "vkAllocateMemory(shadow)");
+        check(vkBindImageMemory(device, slot.shadow, slot.shadowMemory, 0), "vkBindImageMemory(shadow)");
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = slot.shadow; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = shadowFormat;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        check(vkCreateImageView(device, &vi, nullptr, &slot.shadowView), "vkCreateImageView(shadow)");
+        VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fb.renderPass = shadowPass; fb.attachmentCount = 1; fb.pAttachments = &slot.shadowView;
+        fb.width = shadowSize; fb.height = shadowSize; fb.layers = 1;
+        check(vkCreateFramebuffer(device, &fb, nullptr, &slot.shadowFramebuffer), "vkCreateFramebuffer(shadow)");
     }
     VkDescriptorSetLayout makeLayout(VkDescriptorType type, VkShaderStageFlags stages) {
         VkDescriptorSetLayoutBinding binding{0, type, 1, stages, nullptr};
@@ -308,17 +468,17 @@ struct Renderer {
         std::memcpy(mapped, bytes, static_cast<size_t>(size));
         vkUnmapMemory(device, dst.memory);
     }
-    VkPipeline pipeline(int blend, int cull, bool depthWrite, bool sky = false) {
+    VkPipeline pipeline(int blend, int cull, bool depthWrite, bool sky = false, bool shadow = false) {
         require(blend >= 0 && blend <= 2 && cull >= 0 && cull <= 2, "Invalid pipeline variant");
-        const int key = (sky ? 18 : 0) + blend * 6 + cull * 2 + int(depthWrite);
+        const int key = (shadow ? 36 : sky ? 18 : 0) + blend * 6 + cull * 2 + int(depthWrite);
         auto found = pipelines.find(key);
         if (found != pipelines.end()) return found->second;
         // Reserve map node before creating GPU resources, so allocation failures cannot leak them.
         auto slot = pipelines.emplace(key, VK_NULL_HANDLE).first;
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = sky ? skyVert : vert; stages[0].pName = "main";
-        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = sky ? skyFrag : frag; stages[1].pName = "main";
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = shadow ? shadowVert : sky ? skyVert : vert; stages[0].pName = "main";
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = shadow ? shadowFrag : sky ? skyFrag : frag; stages[1].pName = "main";
         VkVertexInputBindingDescription binding{0, VERTEX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attr[] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
@@ -327,7 +487,7 @@ struct Renderer {
         };
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount = sky ? 0 : 1; vi.pVertexBindingDescriptions = &binding;
-        vi.vertexAttributeDescriptionCount = sky ? 0 : 3; vi.pVertexAttributeDescriptions = attr;
+        vi.vertexAttributeDescriptionCount = sky ? 0 : shadow ? 1 : 3; vi.pVertexAttributeDescriptions = attr;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -337,8 +497,10 @@ struct Renderer {
         rs.cullMode = cull == 1 ? VK_CULL_MODE_BACK_BIT : cull == 2 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.lineWidth = 1.f;
+        rs.depthBiasEnable = shadow;
+        rs.depthBiasSlopeFactor = shadow ? 2.5f : 0.f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        ms.rasterizationSamples = samples;
+        ms.rasterizationSamples = shadow ? VK_SAMPLE_COUNT_1_BIT : samples;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         ds.depthTestEnable = sky ? VK_FALSE : VK_TRUE; ds.depthWriteEnable = sky ? VK_FALSE : depthWrite; ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         VkPipelineColorBlendAttachmentState ba{};
@@ -351,7 +513,7 @@ struct Renderer {
         ba.dstAlphaBlendFactor = blend == 2 ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         ba.alphaBlendOp = VK_BLEND_OP_ADD;
         VkPipelineColorBlendStateCreateInfo bs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        bs.attachmentCount = 1; bs.pAttachments = &ba;
+        bs.attachmentCount = shadow ? 0 : 1; bs.pAttachments = shadow ? nullptr : &ba;
         VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         dyn.dynamicStateCount = 2; dyn.pDynamicStates = states;
@@ -359,7 +521,7 @@ struct Renderer {
         pi.stageCount = 2; pi.pStages = stages; pi.pVertexInputState = &vi; pi.pInputAssemblyState = &ia;
         pi.pViewportState = &vp; pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
         pi.pDepthStencilState = &ds; pi.pColorBlendState = &bs; pi.pDynamicState = &dyn;
-        pi.layout = layout; pi.renderPass = pass; pi.subpass = subpass;
+        pi.layout = layout; pi.renderPass = shadow ? shadowPass : pass; pi.subpass = shadow ? 0 : subpass;
         auto result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr, &slot->second);
         if (result != VK_SUCCESS) {
             if (slot->second) vkDestroyPipeline(device, slot->second, nullptr);
@@ -373,12 +535,12 @@ struct Renderer {
 #define JNI_METHOD(name) Java_io_github_rehaancubess_joyframe_vulkan_NativeVulkan_##name
 extern "C" {
 JNIEXPORT jlong JNICALL JNI_METHOD(create)(JNIEnv* env, jobject, jlong physical, jlong device,
-    jlong pass, jint subpass, jint samples, jlong queue, jint family, jint slots, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf) {
+    jlong pass, jint subpass, jint samples, jlong queue, jint family, jint slots, jint shadowSize, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf, jbyteArray shv, jbyteArray shf) {
     try {
         auto r = std::make_unique<Renderer>(from<VkPhysicalDevice>(physical), from<VkDevice>(device),
             from<VkRenderPass>(pass), static_cast<uint32_t>(subpass), static_cast<VkSampleCountFlagBits>(samples),
-            from<VkQueue>(queue), static_cast<uint32_t>(family), static_cast<uint32_t>(slots));
-        r->init(env, vs, fs, sv, sf);
+            from<VkQueue>(queue), static_cast<uint32_t>(family), static_cast<uint32_t>(slots), static_cast<uint32_t>(shadowSize));
+        r->init(env, vs, fs, sv, sf, shv, shf);
         return to(r.release());
     } catch (const std::exception& e) { report(env, e); return 0; }
 }
@@ -446,6 +608,51 @@ JNIEXPORT void JNICALL JNI_METHOD(viewport)(JNIEnv*, jobject, jlong command, jin
     VkRect2D rect{{x, y}, {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}};
     vkCmdSetViewport(cb, 0, 1, &vp);
     vkCmdSetScissor(cb, 0, 1, &rect);
+}
+JNIEXPORT void JNICALL JNI_METHOD(beginShadow)(JNIEnv* env, jobject, jlong renderer, jlong command, jint frameSlot) {
+    try {
+        auto& r = *from<Renderer*>(renderer);
+        require(frameSlot >= 0, "Invalid shadow frame slot");
+        auto& slot = *r.frames.at(static_cast<size_t>(frameSlot));
+        auto cb = from<VkCommandBuffer>(command);
+        VkClearValue clear{};
+        clear.depthStencil = {1.f, 0};
+        VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        begin.renderPass = r.shadowPass; begin.framebuffer = slot.shadowFramebuffer;
+        begin.renderArea = {{0,0}, {r.shadowSize,r.shadowSize}};
+        begin.clearValueCount = 1; begin.pClearValues = &clear;
+        vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        VkViewport vp{0.f, 0.f, float(r.shadowSize), float(r.shadowSize), 0.f, 1.f};
+        vkCmdSetViewport(cb, 0, 1, &vp);
+        vkCmdSetScissor(cb, 0, 1, &begin.renderArea);
+    } catch (const std::exception& e) { report(env, e); }
+}
+JNIEXPORT void JNICALL JNI_METHOD(drawShadow)(JNIEnv* env, jobject, jlong renderer, jlong command,
+    jlong mesh, jint first, jint count, jint baseVertex, jint frameSlot, jfloatArray push, jint cull) {
+    try {
+        auto& r = *from<Renderer*>(renderer);
+        auto& m = *r.meshes.at(mesh);
+        require(first >= 0 && count > 0 && count % 3 == 0 &&
+            uint64_t(first) + uint64_t(count) <= m.count && baseVertex >= 0 &&
+            uint32_t(baseVertex) < m.vertexCount, "Invalid shadow draw range");
+        require(frameSlot >= 0 && env->GetArrayLength(push) == DRAW_FLOATS, "Invalid shadow draw uniforms");
+        std::array<float, DRAW_FLOATS> data{};
+        env->GetFloatArrayRegion(push, 0, DRAW_FLOATS, data.data());
+        require(!env->ExceptionCheck(), "Shadow push constant read failed");
+        auto cb = from<VkCommandBuffer>(command);
+        auto set = r.frames.at(static_cast<size_t>(frameSlot))->set;
+        const VkDeviceSize offset = 0;
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.pipeline(0, cull, true, false, true));
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &set, 0, nullptr);
+        vkCmdBindVertexBuffers(cb, 0, 1, &m.vertex.buffer, &offset);
+        vkCmdBindIndexBuffer(cb, m.index.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdPushConstants(cb, r.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            0, sizeof(data), data.data());
+        vkCmdDrawIndexed(cb, static_cast<uint32_t>(count), 1, static_cast<uint32_t>(first), baseVertex, 0);
+    } catch (const std::exception& e) { report(env, e); }
+}
+JNIEXPORT void JNICALL JNI_METHOD(endShadow)(JNIEnv*, jobject, jlong command) {
+    vkCmdEndRenderPass(from<VkCommandBuffer>(command));
 }
 JNIEXPORT void JNICALL JNI_METHOD(drawSky)(JNIEnv* env, jobject, jlong renderer, jlong command, jint frameSlot) {
     try {

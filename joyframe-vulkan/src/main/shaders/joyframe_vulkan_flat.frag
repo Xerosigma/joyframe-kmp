@@ -21,6 +21,7 @@ layout(push_constant) uniform Draw {
     vec4 color; vec4 emissive; vec4 material; vec4 water;
 } pc;
 layout(set=1,binding=0) uniform sampler2D uAlbedo;
+layout(set=0,binding=1) uniform sampler2DShadow uShadowMap;
 #define uViewProjection frame.viewProjection
 #define uLightViewProjection frame.lightViewProjection
 #define uModel pc.model
@@ -178,7 +179,19 @@ float vortexBand(float angle, float winding, float spinRate, float time, float a
     return sin(angle * arms + winding * tightness + time * speed * spinRate);
 }
 
-float sampleShadow(vec4 lightClip, float texel, float bias) { return 1.0; }
+float sampleShadow(vec4 lightClip, float texel, float bias) {
+    vec3 projected = lightClip.xyz / max(lightClip.w, 1e-4);
+    // Vulkan depth already lies in [0,1]; only x/y need NDC -> texture conversion.
+    vec3 uvz = vec3(projected.xy * 0.5 + 0.5, projected.z);
+    if (any(lessThan(uvz, vec3(0.0))) || any(greaterThan(uvz, vec3(1.0)))) return 1.0;
+    float reference = uvz.z - bias;
+    vec2 tap = vec2(texel * 0.75);
+    float sum = texture(uShadowMap, vec3(uvz.xy + vec2(-tap.x, -tap.y), reference));
+    sum += texture(uShadowMap, vec3(uvz.xy + vec2(tap.x, -tap.y), reference));
+    sum += texture(uShadowMap, vec3(uvz.xy + vec2(-tap.x, tap.y), reference));
+    sum += texture(uShadowMap, vec3(uvz.xy + vec2(tap.x, tap.y), reference));
+    return sum * 0.25;
+}
 
 void main() {
     vec4 base = uBaseColor;
