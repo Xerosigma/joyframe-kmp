@@ -1,8 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
 name: Verify experimental Vulkan backend
 on:
   push:
     paths:
       - 'joyframe-vulkan/**'
+      - 'LICENSE'
+      - 'NOTICE'
       - 'joyframe/src/commonMain/**'
       - 'tools/generate-vulkan-multiview.mjs'
       - '.github/workflows/vulkan.yml'
@@ -12,6 +15,8 @@ on:
   pull_request:
     paths:
       - 'joyframe-vulkan/**'
+      - 'LICENSE'
+      - 'NOTICE'
       - 'joyframe/src/commonMain/**'
       - 'tools/generate-vulkan-multiview.mjs'
       - '.github/workflows/vulkan.yml'
@@ -57,13 +62,15 @@ jobs:
           aar = Path('joyframe-vulkan/build/outputs/aar/joyframe-vulkan-debug.aar')
           shaders = ['flat.vert', 'flat.frag', 'sky.vert', 'sky.frag', 'shadow.vert', 'shadow.frag', 'multiview.vert', 'multiview.frag', 'sky_multiview.frag']
           with ZipFile(aar) as z:
+              for notice in ['LICENSE', 'NOTICE']:
+                  assert z.read('assets/joyframe-vulkan/licenses/' + notice) == Path(notice).read_bytes(), notice
               for shader in shaders:
                   name = 'assets/shaders/joyframe_vulkan_' + shader + '.spv'
                   assert z.read(name)[:4] == bytes.fromhex('03022307'), name
               for abi in ['arm64-v8a', 'x86_64']:
                   name = 'jni/' + abi + '/libjoyframe_vulkan.so'
                   assert z.read(name)[:4] == b'\x7fELF', name
-          print('AAR contains all 9 SPIR-V shaders and both native libraries')
+          print('AAR contains all 9 SPIR-V shaders, both native libraries, and exact LICENSE/NOTICE')
           PY
       - uses: actions/upload-artifact@v4
         with:

@@ -1,3 +1,4 @@
+// Modified in the Xerosigma fork for the experimental Android Vulkan backend (2026-12-12).
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }

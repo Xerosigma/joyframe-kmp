@@ -1,4 +1,7 @@
 #version 450
+// SPDX-License-Identifier: Apache-2.0
+// Joyframe KMP, Copyright 2026 Rehaan and contributors. See LICENSE and NOTICE.
+// Adapted from Joyframe GlShaders.kt for Vulkan by the Xerosigma fork (2026-12-12).
 layout(set=0,binding=0,std140) uniform Frame {
     mat4 viewProjection;
     vec4 eye; vec4 ambient; vec4 keyDirection; vec4 keyColor;

@@ -1,3 +1,4 @@
+// Modified in the Xerosigma fork for the experimental Android Vulkan backend (2026-12-12).
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")

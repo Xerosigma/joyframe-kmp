@@ -1,6 +1,9 @@
 #version 450
 #extension GL_EXT_multiview : require
 // Generated from mono shader; use tools/generate-vulkan-multiview.mjs.
+// SPDX-License-Identifier: Apache-2.0
+// Joyframe KMP, Copyright 2026 Rehaan and contributors. See LICENSE and NOTICE.
+// Adapted from Joyframe GlShaders.kt for Vulkan by the Xerosigma fork (2026-12-12).
 // Port of Joyframe's GlShaders.SCENE_FRAGMENT; shared water math must stay in sync.
 #define WATER_SWELL_TRAINS 5
 #define WATER_QUALITY_MEDIUM 1.0

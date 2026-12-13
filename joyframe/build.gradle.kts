@@ -1,3 +1,4 @@
+// Modified in the Xerosigma fork for the experimental Android Vulkan backend (2026-12-12).
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.api.publish.maven.MavenPublication
