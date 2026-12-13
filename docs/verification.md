@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+The textured/lighting checkpoint adds native image uploads, descriptor sets, frame-slot uniforms, and additional scene-planner tests. Those changes have not yet been executed in this environment; the prior six smoke results below apply only to the earlier flat checkpoint.
+
 Source checkpoint: no Android SDK/NDK, Gradle or Vulkan shader compiler available in the development sandbox. Default builds do not include the new module.
 
 - At implementation head `a9efe4c1a778f67733be2295733a7c0d25326c99`, reconstructed and verified Git blob hashes for the exact committed GpuDrawMatrices, VulkanScenePlan, GpuScene, Mat, Vec3 and PerspectiveFrustum source files. Compiled these with Kotlin/JVM 1.9.0 and placeholder water-only types (unused by the Vulkan planner) plus an isolated smoke harness: `kotlinc *.kt -include-runtime -d smoke.jar && java -jar smoke.jar`.

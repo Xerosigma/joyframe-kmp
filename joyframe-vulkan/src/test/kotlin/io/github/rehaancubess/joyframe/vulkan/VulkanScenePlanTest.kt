@@ -24,7 +24,47 @@ class VulkanScenePlanTest {
         assertEquals(MeshSlice(0, 0), bank.slices["a"])
         assertEquals(MeshSlice(3, 3), bank.slices["b"])
         assertArrayEquals(intArrayOf(0, 1, 2, 0, 1, 2), bank.indices)
-        assertEquals(2f, bank.vertices[9], 0f)
+        assertEquals(2f, bank.vertices[3 * VERTEX_FLOATS], 0f)
+        assertEquals(1f, bank.vertices[5], 0f)
+        assertEquals(0f, bank.vertices[6], 0f)
+    }
+
+    @Test fun frameUniformLayoutUsesSeparateEyeAndSceneLighting() {
+        val frame = GpuSceneFrame(assets, camera, SceneEnvironment(), listOf(
+            DirectionalLight(Vec3(1f, -2f, 3f), PackedColor.White, 2f)), emptyList(), 0, 0f)
+        val eye = camera.copy(eye = Vec3(3f, 4f, 5f))
+        val vp = GpuDrawMatrices.vulkanViewProjection(eye, 1f)
+        val uniforms = frameUniforms(frame, eye, vp)
+        assertEquals(FRAME_FLOATS, uniforms.size)
+        assertArrayEquals(vp, uniforms.copyOfRange(0, 16), 0f)
+        assertArrayEquals(floatArrayOf(3f, 4f, 5f, 0f), uniforms.copyOfRange(16, 20), 0f)
+        assertArrayEquals(floatArrayOf(1f, -2f, 3f, 0f), uniforms.copyOfRange(24, 28), 0f)
+        assertEquals(2f, uniforms[28], 0f)
+        assertEquals(frame.environment.fogStart, uniforms[44], 0f)
+        assertEquals(frame.environment.fogEnd, uniforms[45], 0f)
+    }
+
+    @Test fun materialTextureAndLightingParametersSurvivePlanning() {
+        val tex = TextureData("tex", 1, 1, byteArrayOf(-1, -1, -1, -1))
+        val textured = solid.copy(albedo = tex.id, roughness = 0.3f, metallic = 0.7f,
+            emissive = PackedColor.White, emissiveStrength = 0.2f)
+        val uvMesh = mesh("a").let { IndexedMesh(it.id, it.positions, it.normals,
+            listOf(Vec2f(0f,0f), Vec2f(1f,0f), Vec2f(0f,1f)), it.indices, it.primitives, it.bounds) }
+        val data = assets.copy(meshes = mapOf("a" to uvMesh), materials = mapOf("solid" to textured),
+            textures = mapOf(tex.id to tex))
+        val transform = Transform3D(translation = Vec3(0f,0f,-2f))
+        val instance = SceneInstance("test", InstanceKind.Dynamic, "model", transform, transform, 1f,
+            mapOf("paint" to "solid"), hitFlash = 0.4f)
+        val frame = GpuSceneFrame(data, camera, SceneEnvironment(), emptyList(), listOf(instance), 0, 0f)
+        val draw = collectDraws(frame, camera).single()
+        assertEquals("tex", draw.textureId)
+        assertEquals(DRAW_FLOATS, draw.push.size)
+        assertEquals(-2f, draw.push[14], 0f)
+        assertEquals(0.2f, draw.push[20], 0f)
+        assertEquals(0.4f, draw.push[23], 0f)
+        assertEquals(0.3f, draw.push[24], 0f)
+        assertEquals(0.7f, draw.push[25], 0f)
+        assertEquals(1f, packMeshes(data).vertices[VERTEX_FLOATS + 6], 0f)
     }
 
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {
@@ -42,8 +82,7 @@ class VulkanScenePlanTest {
         val frame = GpuSceneFrame(assets, camera, SceneEnvironment(), emptyList(),
             listOf(instance("near", -2f, "alpha"), instance("solid", -4f, "solid"),
                 instance("far", -6f, "alpha"), instance("hidden", -8f, "solid", false)), 0, 0f)
-        val vp = GpuDrawMatrices.vulkanViewProjection(camera, 1f)
-        val draws = collectDraws(frame, camera, vp)
+        val draws = collectDraws(frame, camera)
         assertEquals(listOf(0, 1, 1), draws.map { it.blend })
         assertEquals(listOf(16f, 36f, 4f), draws.map { it.distance })
         assertEquals(128f / 255f, draws[1].push[19], 0.0001f)
