@@ -17,6 +17,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
     private val owner = Thread.currentThread()
     private var frameSlots = 0
     private var multiview = false
+    private var frustumCulling = true
     private var shadowSize = 1024
     private var generation = 0L
     private var slotSerial = LongArray(0)
@@ -50,6 +51,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             sampleCount: Int = 1,
             shadowSize: Int = 1024,
             multiview: Boolean = false,
+            frustumCulling: Boolean = true,
         ): ExternalVulkanRenderer {
             require(physicalDevice != 0L && device != 0L && renderPass != 0L)
             require(queue != 0L && queueFamilyIndex >= 0 && frameSlots in 1..64)
@@ -68,6 +70,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             try {
                 renderer.frameSlots = frameSlots
                 renderer.multiview = multiview
+                renderer.frustumCulling = frustumCulling
                 renderer.shadowSize = shadowSize
                 renderer.slotSerial = LongArray(frameSlots)
                 renderer.whiteTexture = NativeVulkan.uploadTextures(renderer.handle, intArrayOf(1, 1),
@@ -192,7 +195,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         val uniforms = stereoUniforms(frame, left, right, leftFrustum, rightFrustum,
             width.toFloat() / height, lightVp, shadowSize)
         val view = preparePlan(frame, commandBuffer, width, height, frameSlot,
-            stereoSortCamera(left, right), uniforms)
+            stereoSortCamera(left, right), uniforms, lightVp != null)
         recordShadow(view, lightVp != null)
         return view
     }
@@ -216,9 +219,9 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         checkPlanInputs(frame, commandBuffer, width, height, frameSlot)
         val aspect = width.toFloat() / height
         val vp = GpuDrawMatrices.vulkanViewProjection(camera, aspect, frustum)
-        val uniforms = frameUniforms(frame, camera, vp, aspect, frustum,
-            lightProjection(frame, shadows), shadowSize)
-        return preparePlan(frame, commandBuffer, width, height, frameSlot, camera, uniforms)
+        val lightVp = lightProjection(frame, shadows)
+        val uniforms = frameUniforms(frame, camera, vp, aspect, frustum, lightVp, shadowSize)
+        return preparePlan(frame, commandBuffer, width, height, frameSlot, camera, uniforms, lightVp != null)
     }
 
     private fun checkPlanInputs(frame: GpuSceneFrame, commandBuffer: Long, width: Int,
@@ -234,8 +237,14 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         } else null
 
     private fun preparePlan(frame: GpuSceneFrame, commandBuffer: Long, width: Int, height: Int,
-                            frameSlot: Int, sortCamera: GpuCamera, uniforms: FloatArray): PreparedView {
-        val batches = instancePlan(collectDraws(frame, sortCamera))
+                            frameSlot: Int, sortCamera: GpuCamera, uniforms: FloatArray,
+                            includeShadows: Boolean): PreparedView {
+        val frusta = if (!frustumCulling) emptyList() else {
+            val first = VulkanFrustum(uniforms.copyOfRange(0, 16))
+            if (multiview) listOf(first, VulkanFrustum(uniforms.copyOfRange(FRAME_FLOATS, FRAME_FLOATS + 16)))
+            else listOf(first)
+        }
+        val batches = instancePlan(collectDraws(frame, sortCamera, frusta, includeShadows))
         val serial = ++nextSerial
         slotSerial[frameSlot] = 0L
         NativeVulkan.updateFrame(handle, frameSlot, uniforms)

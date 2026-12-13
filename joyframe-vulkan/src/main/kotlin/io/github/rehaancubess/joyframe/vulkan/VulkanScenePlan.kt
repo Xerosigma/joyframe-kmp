@@ -69,9 +69,13 @@ internal data class FlatDraw(
     val blend: Int, val cull: Int, val depthWrite: Boolean, val distance: Float,
     val textureId: String?,
     val castsShadow: Boolean,
+    val inView: Boolean = true,
 )
 
-internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDraw> {
+internal fun collectDraws(
+    frame: GpuSceneFrame, camera: GpuCamera,
+    frusta: List<VulkanFrustum> = emptyList(), includeShadows: Boolean = true,
+): List<FlatDraw> {
     val opaque = ArrayList<FlatDraw>()
     val transparent = ArrayList<FlatDraw>()
     for (instance in frame.instances) {
@@ -84,6 +88,7 @@ internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDra
         for (part in frame.assets.models.getValue(instance.modelId).parts) {
             val mesh = frame.assets.meshes.getValue(part.meshId)
             val modelMatrix = GpuDrawMatrices.model(world, part.localTransform)
+            val boundsVisible = frusta.isEmpty() || frusta.any { it.intersects(mesh.bounds, modelMatrix) }
             for (primitive in mesh.primitives) {
                 if (primitive.indexCount == 0) continue
                 require(primitive.indexCount % 3 == 0) { "Vulkan backend requires triangles" }
@@ -91,6 +96,11 @@ internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDra
                     part.materialSlot?.let(instance.materials::getValue) ?: primitive.materialId)
                 val variant = materialVariant(material, opacity)
                 val color = material.baseColor
+                // The vertex shader moves water in world Y; authored bounds need not cover that motion.
+                val inView = boundsVisible || material.waterShade > 0f
+                val castsShadow = includeShadows && instance.kind != InstanceKind.Effect &&
+                    variant.blend == 0 && material.waterShade <= 0f
+                if (!inView && !castsShadow) continue
                 require(material.albedo == null || mesh.textureCoordinates.isNotEmpty()) {
                     "Textured material override requires mesh UVs"
                 }
@@ -114,7 +124,7 @@ internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDra
                 push[31] = instance.foamAge.coerceIn(0f, 1f)
                 val item = FlatDraw(part.meshId, primitive.firstIndex, primitive.indexCount, push,
                     variant.blend, variant.cull, variant.depthWrite, distance, material.albedo,
-                    instance.kind != InstanceKind.Effect && variant.blend == 0 && material.waterShade <= 0f)
+                    castsShadow, inView)
                 if (variant.blend == 0) opaque.add(item) else transparent.add(item)
             }
         }
@@ -215,7 +225,7 @@ private data class BatchKey(
  */
 internal fun instancePlan(draws: List<FlatDraw>): InstancePlan {
     val records = FloatArray(Math.multiplyExact(
-        Math.addExact(draws.size, draws.count { it.castsShadow }), DRAW_FLOATS))
+        Math.addExact(draws.count { it.inView }, draws.count { it.castsShadow }), DRAW_FLOATS))
     var cursor = 0
     fun emit(key: BatchKey, group: List<FlatDraw>, into: MutableList<DrawBatch>) {
         val first = cursor
@@ -236,6 +246,7 @@ internal fun instancePlan(draws: List<FlatDraw>): InstancePlan {
         pending.clear()
     }
     for (draw in draws) {
+        if (!draw.inView) continue
         val key = colorKey(draw)
         if (draw.blend == 0 && draw.depthWrite) pending.getOrPut(key) { ArrayList() }.add(draw)
         else { flush(); emit(key, listOf(draw), color) }

@@ -153,6 +153,53 @@ class VulkanScenePlanTest {
         assertTrue(textureUploadGroups(emptyMap()).isEmpty())
     }
 
+    @Test fun frustumRejectsOutsideBoundsButKeepsIntersectionsAndTransforms() {
+        val frustum = VulkanFrustum(GpuDrawMatrices.vulkanViewProjection(camera, 1f))
+        val bounds = Bounds3(Vec3(-0.5f,-0.5f,-0.5f), Vec3(0.5f,0.5f,0.5f))
+        fun at(x: Float, z: Float, scale: Vec3 = Vec3(1f,1f,1f)) =
+            GpuDrawMatrices.model(Transform3D(translation = Vec3(x,0f,z), scale = scale), Transform3D())
+        assertTrue(frustum.intersects(bounds, at(0f,-2f)))
+        assertFalse(frustum.intersects(bounds, at(5f,-2f)))
+        assertFalse(frustum.intersects(bounds, at(0f,2f)))
+        assertFalse(frustum.intersects(bounds, at(0f,-110f)))
+        assertTrue(frustum.intersects(bounds, at(2.2f,-2f)))
+        assertTrue(frustum.intersects(bounds, at(5f,-2f,Vec3(-8f,1f,1f))))
+        val nearPoint = Bounds3(Vec3.ZERO, Vec3.ZERO)
+        assertFalse(frustum.intersects(nearPoint, at(0f,-0.05f)))
+        assertTrue(frustum.intersects(nearPoint, at(0f,-0.1f)))
+        val rotated = GpuDrawMatrices.model(
+            Transform3D(translation = Vec3(4f,0f,-2f), rotation = Vec3(0f,1.5707963f,0f)),
+            Transform3D(scale = Vec3(1f,1f,6f)))
+        assertTrue(frustum.intersects(bounds, rotated))
+    }
+
+    @Test fun cullingKeepsEitherEyeAndOffscreenShadowCastersAndWater() {
+        val left = camera.copy(eye = Vec3(-2f,0f,0f), target = Vec3(-2f,0f,-1f))
+        val right = camera.copy(eye = Vec3(2f,0f,0f), target = Vec3(2f,0f,-1f))
+        val lf = VulkanFrustum(GpuDrawMatrices.vulkanViewProjection(left, 1f))
+        val rf = VulkanFrustum(GpuDrawMatrices.vulkanViewProjection(right, 1f))
+        val data = assets.copy(materials = assets.materials + ("water" to solid.copy(id="water",waterShade=1f)))
+        fun instance(id: String, x: Float, material: String): SceneInstance {
+            val t = Transform3D(translation = Vec3(x,0f,-2f))
+            return SceneInstance(id, InstanceKind.Dynamic, "model", t,t,1f,mapOf("paint" to material))
+        }
+        val frame = GpuSceneFrame(data,camera,SceneEnvironment(),emptyList(),listOf(
+            instance("right",3f,"solid"), instance("caster",20f,"solid"),
+            instance("alpha",20f,"alpha"), instance("water",20f,"water")),0,0f)
+        val mono = collectDraws(frame,left,listOf(lf))
+        assertEquals(1, mono.count { it.inView })
+        val stereo = collectDraws(frame,camera,listOf(lf,rf))
+        assertEquals(2, stereo.count { it.inView })
+        assertEquals(2, stereo.count { it.castsShadow })
+        val batches = instancePlan(stereo)
+        assertEquals(2, batches.color.sumOf { it.instanceCount })
+        assertEquals(2, batches.shadow.sumOf { it.instanceCount })
+        assertEquals(4 * DRAW_FLOATS, batches.instances.size)
+        val noShadows = instancePlan(collectDraws(frame,camera,listOf(lf,rf),includeShadows=false))
+        assertTrue(noShadows.shadow.isEmpty())
+        assertEquals(2 * DRAW_FLOATS,noShadows.instances.size)
+    }
+
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {
         assertEquals(MaterialVariant(0, 0, true), materialVariant(solid, 1f))
         assertEquals(MaterialVariant(1, 0, false), materialVariant(solid, 0.4f))

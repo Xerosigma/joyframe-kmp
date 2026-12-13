@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+Frustum culling source checkpoint: transformed local bounds against Vulkan clip planes, union of both eye frusta, conservative water bypass, separate color/shadow visibility and no shadow records when the prepass is disabled. Added focused planner tests; execution evidence pending.
+
 Texture upload batching source checkpoint: shared staging allocation and fenced command submission per bounded group, transactional native publication, and planner coverage for byte/count limits and oversized inputs. Native build/run verification pending.
 
 CI checkpoint `3d842af`: PR run 49063204884 failed before Gradle at SDK installation (`Failed to find package 'platforms;android-37'`). Align all three Android modules with AGENTS.md and the existing CI platform 36; the sample also targets 36. No renderer build was attempted in that failed run.
