@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork for the experimental Android Vulkan backend (2026-12-12).
 // Xerosigma XR fix (2026): package original licensing and attribution with publications.
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -18,7 +19,7 @@ kotlin {
     jvm("desktop")
     android {
         namespace = "io.github.rehaancubess.joyframe"
-        compileSdk = 37
+        compileSdk = 36
         minSdk = 26
         compilerOptions { jvmTarget = JvmTarget.JVM_17 }
     }

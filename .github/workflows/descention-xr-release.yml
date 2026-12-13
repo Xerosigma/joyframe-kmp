@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Xerosigma XR fix (2026): versioned fork build and license packaging workflow.
+# Modified for SDK 36 alignment with the Vulkan branch (2026-12-13).
 name: Publish Xerosigma XR fix Maven archive
 
 on:
@@ -40,19 +41,14 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install Android SDK 37.0
+      - name: Install Android SDK 36
         shell: bash
         run: |
           set -euo pipefail
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$sdkmanager"
-          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
-            if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
-              "$sdkmanager" --install --channel=3 'platforms;android-37.0'
-            fi
-            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
-          fi
-          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          "$sdkmanager" --install 'platforms;android-36' 'build-tools;35.0.0'
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
       - name: Build, test and stage all targets
         run: |
           bash ./gradlew :joyframe:desktopTest :joyframe:publishAllPublicationsToStagingRepository -Pversion="$XR_VERSION" --stacktrace --max-workers=2

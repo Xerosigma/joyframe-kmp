@@ -12,6 +12,10 @@ It came out of a boat game, but almost nothing in it is about boats.
 standalone library is new: the original app's device coverage does not transfer
 automatically. Available on [Maven Central](https://central.sonatype.com/artifact/io.github.rehaancubess/joyframe).
 
+## Experimental Vulkan (Xerosigma fork)
+
+An optional, unreleased Android-only [Vulkan external renderer](joyframe-vulkan/README.md) consumes the existing scene API. The host supplies the device, queue, render pass and frame synchronization; optional stereo multiview is supported in source. It is not the default `GameView` renderer, not published to Maven Central, and does not include an OpenXR host. See the [changelog](CHANGELOG.md), [verification](docs/verification.md) and [attribution](docs/dependencies.md). The original Apache-2.0 license and NOTICE remain intact.
+
 ## Why it exists
 
 We built an arcade boat game in Kotlin Multiplatform and spent most of our time making it run
