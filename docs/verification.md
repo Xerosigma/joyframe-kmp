@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+CI follow-up: run 49063731466 at `6b3299a` successfully installed SDK 36, NDK and CMake, but AGP failed during shader task creation because `glslc.dir` was absent. Configure the compiler directory in untracked local.properties as documented by the AGP 9 release notes (https://developer.android.com/build/releases/agp-9-0-0-release-notes). No native compilation result yet.
+
 Frustum culling source checkpoint: transformed local bounds against Vulkan clip planes, union of both eye frusta, conservative water bypass, separate color/shadow visibility and no shadow records when the prepass is disabled. Added focused planner tests; execution evidence pending.
 
 Texture upload batching source checkpoint: shared staging allocation and fenced command submission per bounded group, transactional native publication, and planner coverage for byte/count limits and oversized inputs. Native build/run verification pending.
