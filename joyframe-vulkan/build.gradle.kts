@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "io.github.rehaancubess.joyframe.vulkan"
     compileSdk = 37
+    ndkVersion = "28.2.13676358"
     defaultConfig {
         minSdk = 26
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -16,7 +17,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     externalNativeBuild {
-        cmake { path = file("src/main/cpp/CMakeLists.txt") }
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 }
 

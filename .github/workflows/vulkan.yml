@@ -1,0 +1,60 @@
+name: Verify experimental Vulkan backend
+on:
+  push:
+    paths:
+      - 'joyframe-vulkan/**'
+      - 'joyframe/src/commonMain/**'
+      - 'tools/generate-vulkan-multiview.mjs'
+      - '.github/workflows/vulkan.yml'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+  pull_request:
+    paths:
+      - 'joyframe-vulkan/**'
+      - 'joyframe/src/commonMain/**'
+      - 'tools/generate-vulkan-multiview.mjs'
+      - '.github/workflows/vulkan.yml'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-vulkan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/generate-vulkan-multiview.mjs --check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install pinned Android toolchain
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build Vulkan module and run tests
+        run: ./gradlew -Pjoyframe.vulkan=true :joyframe-vulkan:assembleDebug :joyframe-vulkan:testDebugUnitTest --stacktrace
+      - name: Verify AAR packaging
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          aar = Path('joyframe-vulkan/build/outputs/aar/joyframe-vulkan-debug.aar')
+          shaders = ['flat.vert', 'flat.frag', 'sky.vert', 'sky.frag', 'shadow.vert', 'shadow.frag', 'multiview.vert', 'multiview.frag', 'sky_multiview.frag']
+          with ZipFile(aar) as z:
+              for shader in shaders:
+                  name = 'assets/shaders/joyframe_vulkan_' + shader + '.spv'
+                  assert z.read(name)[:4] == bytes.fromhex('03022307'), name
+              for abi in ['arm64-v8a', 'x86_64']:
+                  name = 'jni/' + abi + '/libjoyframe_vulkan.so'
+                  assert z.read(name)[:4] == b'\x7fELF', name
+          print('AAR contains all 9 SPIR-V shaders and both native libraries')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joyframe-vulkan-debug
+          path: joyframe-vulkan/build/outputs/aar/joyframe-vulkan-debug.aar
