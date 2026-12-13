@@ -1,6 +1,6 @@
 # Experimental opt-in Android Vulkan backend
 
-Status: experimental source checkpoint. See ../docs/verification.md for exact tested revisions. No verified Android build or device run. Default OpenGL/Metal/WebGL remain unchanged.
+Status: experimental source checkpoint. Eight isolated Kotlin/JVM smoke cases passed at the textured/lighting checkpoint. See ../docs/verification.md for exact tested revisions. No verified Android build or device run. Default OpenGL/Metal/WebGL remain unchanged.
 
 Enable with `-Pjoyframe.vulkan=true`, then `./gradlew -Pjoyframe.vulkan=true :joyframe-vulkan:assembleDebug`. Requires Android SDK 37, NDK, CMake and Android shader compiler. Android ARM64/x86_64 only. Not published to Maven; for local integration use the optional project and explicit application dependency.
 
