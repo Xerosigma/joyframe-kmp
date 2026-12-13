@@ -15,7 +15,7 @@ android {
     }
     buildFeatures { shaders = true }
     // Release CI provides notices from the exact NDK used to build the native binary.
-    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/ndkNotices"))
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/ndkNotices").get().asFile)
     publishing { singleVariant("release") { withSourcesJar() } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
