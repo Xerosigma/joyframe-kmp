@@ -2,6 +2,13 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+Xerosigma fork verification additions. Latest completed implementation verification: `803d38682dd4ba1bd98672a2e0cb085094cbe193` (2026-12-12 America/Chicago). Both [push CI](https://github.com/Xerosigma/joyframe-kmp/actions/runs/49063989892) and [PR CI](https://github.com/Xerosigma/joyframe-kmp/actions/runs/49063995488) passed on Ubuntu/JDK 17, Android SDK 36, NDK 28.2.13676358 and CMake 3.22.1: generated shader consistency, `:joyframe-vulkan:assembleDebug`, `:joyframe-vulkan:testDebugUnitTest`, all nine SPIR-V shader magic checks and both ABI ELF magic checks, and AAR upload. Standard Verify toolkit runs 49063989904 and 49063995413 were canceled, so cross-platform regression is still outstanding. No runtime Vulkan execution, visual parity, validation-layer or headset profiling evidence. These results apply to the implementation SHA above, not the subsequent license/documentation checkpoints.
+
+At frustum/texture checkpoint `1ac9be44c4e4409d97ae8250156d8d9c078d08b9`, 17 isolated Kotlin/JVM smoke cases passed with exact planner/frustum blobs `90d46b5e3f516e51510422ff92f9deda2af8d9a7` and `e3eb0c61c61e99543914bfefc431851fd9c4b0fd`; shared scene/math/water sources retained. New cases covered bounded texture grouping, transformed frustum bounds and stereo visibility/offscreen shadows/water. The completed CI results above supersede earlier pending build statements for the earlier revisions below.
+
+License checkpoint `bfe04c43e084ed6dde88bb65c5134b209b5769ee` retains the baseline root LICENSE and NOTICE and adds matching copies for the Vulkan AAR, shader attribution and modification notices, and CI byte-equality checks for packaged notices. New packaging check not yet verified at time of this record.
+
+
 CI follow-up: run 49063731466 at `6b3299a` successfully installed SDK 36, NDK and CMake, but AGP failed during shader task creation because `glslc.dir` was absent. Configure the compiler directory in untracked local.properties as documented by the AGP 9 release notes (https://developer.android.com/build/releases/agp-9-0-0-release-notes). No native compilation result yet.
 
 Frustum culling source checkpoint: transformed local bounds against Vulkan clip planes, union of both eye frusta, conservative water bypass, separate color/shadow visibility and no shadow records when the prepass is disabled. Added focused planner tests; execution evidence pending.

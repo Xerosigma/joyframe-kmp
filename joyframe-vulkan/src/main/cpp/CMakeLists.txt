@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.22.1)
 project(joyframe_vulkan LANGUAGES CXX)
 add_library(joyframe_vulkan SHARED renderer.cpp)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Xerosigma fork: experimental, opt-in Android Vulkan external renderer (`joyframe-vulkan`), including textured lighting, sky/water/vortex/foam, directional shadows, staged geometry and textures, mipmaps, instancing, batched submission, stereo multiview and conservative frustum culling. Existing renderer selection stays unchanged; host-owned graphics integration is required. Android build and packaging verified at the implementation checkpoint; GPU parity and performance not yet verified. See [Vulkan integration](joyframe-vulkan/README.md) and [verification](docs/verification.md).
+- Xerosigma fork: align Android compile SDK and sample target SDK with documented platform 36; add dedicated native/shader build and artifact checks, including license and notice packaging.
+
 - Android/desktop `ExternalGlRenderer` draws into caller-owned GL framebuffers with optional camera overrides and asymmetric projection. Existing view APIs retain symmetric defaults.
 
 - Android `GameView`/`SplitGameView` draw with 4x MSAA, like iOS, macOS and the browser already do,
