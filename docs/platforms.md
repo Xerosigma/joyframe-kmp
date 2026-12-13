@@ -1,5 +1,9 @@
 # Platform setup and current limits
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
+
 | Platform | Rendering | Controller | Audio |
 | --- | --- | --- | --- |
 | Desktop JVM | OpenGL 3.3 AWT; macOS 4.1 Core offscreen | GLFW on Windows/Linux; GameController via JNA on macOS | Java Sound; macOS system OpenAL |

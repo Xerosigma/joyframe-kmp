@@ -3,6 +3,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
 
+> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
+
 ## Unreleased — Android 4x MSAA
 
 Checked on 9 October 2026, macOS / JDK 17:
