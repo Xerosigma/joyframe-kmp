@@ -3,8 +3,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
 
-> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
-
 Add `io.github.rehaancubess:joyframe:0.1.0-alpha04` from Maven Central to `commonMain` (see the README).
 
 ```kotlin

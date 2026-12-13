@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-// Xerosigma XR fix (2026): Added Android external GL renderer.
 package io.github.rehaancubess.joyframe.render
 
 import android.opengl.EGL14
