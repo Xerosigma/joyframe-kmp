@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Xerosigma XR fix (2026): Added caller-owned framebuffer rendering and camera/projection overrides.
 // Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13).
 package io.github.rehaancubess.joyframe.render.gl
 

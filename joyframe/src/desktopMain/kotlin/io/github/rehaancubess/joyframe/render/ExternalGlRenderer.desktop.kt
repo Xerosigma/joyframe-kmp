@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Xerosigma XR fix (2026): Added desktop external GL renderer.
 package io.github.rehaancubess.joyframe.render
 
 import org.lwjgl.opengl.GL
