@@ -2,7 +2,11 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
-Source checkpoint only: no Android SDK/NDK, Gradle or Vulkan shader compiler available in the development sandbox. Default builds do not include the new module. Projection and draw-plan tests are authored; native build, validation-layer smoke, shader packaging and Quest device verification are pending. See `joyframe-vulkan/README.md` for host obligations and feature gaps.
+Source checkpoint: no Android SDK/NDK, Gradle or Vulkan shader compiler available in the development sandbox. Default builds do not include the new module.
+
+- At implementation head `a9efe4c1a778f67733be2295733a7c0d25326c99`, reconstructed and verified Git blob hashes for the exact committed GpuDrawMatrices, VulkanScenePlan, GpuScene, Mat, Vec3 and PerspectiveFrustum source files. Compiled these with Kotlin/JVM 1.9.0 and placeholder water-only types (unused by the Vulkan planner) plus an isolated smoke harness: `kotlinc *.kt -include-runtime -d smoke.jar && java -jar smoke.jar`.
+- PASS: symmetric depth/Y mapping, asymmetric eye-frustum edges/depth, parent/local transforms, packed mesh offsets/local indices, faded material variants, and opaque/transparent ordering with material overrides and visibility. These are six equivalent smoke cases, not a run of the Gradle/JUnit suites.
+- Native C++/JNI build, shader packaging, validation-layer render/readback, default-platform regression builds and Quest device verification are pending. See `joyframe-vulkan/README.md` for host obligations and feature gaps.
 
 ## Unreleased — Android 4x MSAA
 
