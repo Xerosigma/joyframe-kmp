@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <jni.h>
 #include <vulkan/vulkan.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -173,12 +176,24 @@ struct Renderer {
             VkPhysicalDeviceMultiviewFeatures mv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES};
             VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             features.pNext = &mv;
-            vkGetPhysicalDeviceFeatures2(physical, &features);
+            // Android exports the Vulkan 1.1 query symbols only from API 28.
+            // Keep the optional module loadable at its API 26 mono baseline.
+#ifdef __ANDROID__
+            auto getFeatures = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                dlsym(RTLD_DEFAULT, "vkGetPhysicalDeviceFeatures2"));
+            auto getProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                dlsym(RTLD_DEFAULT, "vkGetPhysicalDeviceProperties2"));
+            require(getFeatures && getProperties, "Vulkan 1.1 loader queries unavailable (Android API 28+)");
+#else
+            auto getFeatures = vkGetPhysicalDeviceFeatures2;
+            auto getProperties = vkGetPhysicalDeviceProperties2;
+#endif
+            getFeatures(physical, &features);
             require(mv.multiview, "Physical device does not support multiview");
             VkPhysicalDeviceMultiviewProperties mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES};
             VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
             p2.pNext = &mp;
-            vkGetPhysicalDeviceProperties2(physical, &p2);
+            getProperties(physical, &p2);
             require(mp.maxMultiviewViewCount >= 2, "Physical device supports fewer than two views");
             maxInstanceIndex = mp.maxMultiviewInstanceIndex;
         }

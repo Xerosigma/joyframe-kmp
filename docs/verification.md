@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+API compatibility follow-up: Android's Vulkan 1.1 physical-device query exports were introduced at API 28, so resolve them dynamically only for the opt-in stereo path rather than creating a hard loader dependency in the API 26 mono module. Source: https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android13-qpr3-s4-release/vulkan/libvulkan/libvulkan.map.txt. Fresh CI required.
+
 Added a Linux software-Vulkan execution gate using the production JNI C++ source, actual SPIR-V from the Android AAR, Khronos core/synchronization validation and pixel readback. Covers both mono and two-layer multiview, batched textured/mipmapped geometry, opaque instancing, depth/alpha compositing, sky and shadow pass recording, and reuse of the same retired frame slot. This is not Quest hardware validation; the new gate has not yet completed.
 
 Native review checkpoint: matched the GL alpha-channel blend equation, checked physical graphics-queue/sample-count/multiview capabilities and documented UNORM color encoding and host obligations. These changes require fresh CI and execution evidence. Earlier source/build verification is not GPU runtime evidence.
