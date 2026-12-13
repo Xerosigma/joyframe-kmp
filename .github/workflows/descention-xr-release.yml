@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Xerosigma XR fix (2026): versioned fork build and license packaging workflow.
-# Modified for SDK 36 alignment with the Vulkan branch (2026-12-13).
+# Modified for SDK 36 alignment and optional Vulkan release packaging (2026-12-13).
 name: Publish Xerosigma XR fix Maven archive
 
 on:
   push:
-    branches: [feature/descention-xr-release]
-    tags: [v0.1.0-alpha04-xr.2]
+    branches: [feature/joyframe-xr3-release]
+    tags: [v0.1.0-alpha04-xr.3]
   workflow_dispatch:
     inputs:
       publish:
@@ -22,12 +22,105 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XR_VERSION: 0.1.0-alpha04-xr.2
+  XR_VERSION: 0.1.0-alpha04-xr.3
   XR_SOURCE: ${{ github.sha }}
 
 jobs:
+  vulkan:
+    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/joyframe-xr3-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.3')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.XR_SOURCE }}
+          persist-credentials: false
+      - run: node tools/generate-vulkan-multiview.mjs --check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install pinned Android toolchain
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Configure AGP shader compiler
+        run: |
+          compiler="$(find "$ANDROID_HOME/ndk/28.2.13676358" -type f -name glslc -print -quit)"
+          if [ -z "$compiler" ]; then
+            sudo apt-get update
+            sudo apt-get install -y glslc
+            compiler="$(command -v glslc)"
+          fi
+          test -x "$compiler"
+          "$compiler" --version
+          printf '\nglslc.dir=%s\n' "$(dirname "$compiler")" >> local.properties
+      - name: Build, test and publish optional Vulkan variant to staging
+        run: ./gradlew -Pjoyframe.vulkan=true -Pversion="$XR_VERSION" :joyframe-vulkan:assembleDebug :joyframe-vulkan:testDebugUnitTest :joyframe-vulkan:publishReleasePublicationToStagingRepository --stacktrace
+      - name: Verify AAR packaging
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          aar = Path('build/staging/io/github/rehaancubess/joyframe-vulkan/${{ env.XR_VERSION }}/joyframe-vulkan-${{ env.XR_VERSION }}.aar')
+          shaders = ['flat.vert', 'flat.frag', 'sky.vert', 'sky.frag', 'shadow.vert', 'shadow.frag', 'multiview.vert', 'multiview.frag', 'sky_multiview.frag']
+          with ZipFile(aar) as z:
+              for notice in ['LICENSE', 'NOTICE']:
+                  assert z.read('assets/joyframe-vulkan/licenses/' + notice) == Path(notice).read_bytes(), notice
+              for shader in shaders:
+                  name = 'assets/shaders/joyframe_vulkan_' + shader + '.spv'
+                  assert z.read(name)[:4] == bytes.fromhex('03022307'), name
+              for abi in ['arm64-v8a', 'x86_64']:
+                  name = 'jni/' + abi + '/libjoyframe_vulkan.so'
+                  assert z.read(name)[:4] == b'\x7fELF', name
+          print('AAR contains all 9 SPIR-V shaders, both native libraries, and exact LICENSE/NOTICE')
+          PY
+      - name: Execute native Vulkan renderer with validation layers (software GPU)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile('build/staging/io/github/rehaancubess/joyframe-vulkan/${{ env.XR_VERSION }}/joyframe-vulkan-${{ env.XR_VERSION }}.aar') as z:
+              for name in z.namelist():
+                  if name.startswith('assets/shaders/') and name.endswith('.spv'):
+                      z.extract(name, 'build/vulkan-smoke')
+          PY
+          g++ -std=c++17 -O2 -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            joyframe-vulkan/src/test/native/vulkan_smoke.cpp -L"$JAVA_HOME/lib/server" \
+            -Wl,-rpath,"$JAVA_HOME/lib/server" -ljvm -lvulkan -o build/vulkan-smoke/native-smoke
+          icd="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -n "$icd"
+          VK_ICD_FILENAMES="$icd" timeout 120s build/vulkan-smoke/native-smoke build/vulkan-smoke/assets/shaders
+      - name: Verify Vulkan Maven metadata and notices
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, zipfile, json, xml.etree.ElementTree as ET
+          v = os.environ["XR_VERSION"]
+          d = pathlib.Path("build/staging/io/github/rehaancubess/joyframe-vulkan") / v
+          stem = d / ("joyframe-vulkan-" + v)
+          for suffix in (".pom", ".module", ".aar", "-licenses.zip", "-sources.jar"):
+              assert pathlib.Path(str(stem) + suffix).stat().st_size > 0, suffix
+          ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+          root = ET.parse(str(stem) + ".pom")
+          deps = root.findall(".//m:dependencies/m:dependency", ns)
+          assert any(x.findtext("m:groupId", namespaces=ns) == "io.github.rehaancubess" and x.findtext("m:artifactId", namespaces=ns) in ("joyframe", "joyframe-android") and x.findtext("m:version", namespaces=ns) == v for x in deps), "missing version-matched core dependency"
+          module = json.loads(pathlib.Path(str(stem) + ".module").read_text())
+          assert module["component"]["version"] == v
+          with zipfile.ZipFile(str(stem) + "-licenses.zip") as z:
+              for name in ("LICENSE", "NOTICE"):
+                  assert z.read(name) == pathlib.Path(name).read_bytes()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joyframe-vulkan-maven
+          path: build/staging/io/github/rehaancubess/joyframe-vulkan/
+          if-no-files-found: error
+
   build:
-    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/descention-xr-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.2')
+    needs: vulkan
+    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/joyframe-xr3-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.3')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -52,6 +145,10 @@ jobs:
       - name: Build, test and stage all targets
         run: |
           bash ./gradlew :joyframe:desktopTest :joyframe:publishAllPublicationsToStagingRepository -Pversion="$XR_VERSION" --stacktrace --max-workers=2
+      - uses: actions/download-artifact@v4
+        with:
+          name: joyframe-vulkan-maven
+          path: build/staging/io/github/rehaancubess/joyframe-vulkan
       - name: Verify and package the Maven repository
         shell: bash
         run: |
@@ -65,6 +162,10 @@ jobs:
           done
           test -s "$group/joyframe-desktop/$XR_VERSION/joyframe-desktop-$XR_VERSION.jar"
           test -s "$group/joyframe-android/$XR_VERSION/joyframe-android-$XR_VERSION.aar"
+          test -s "$group/joyframe-vulkan/$XR_VERSION/joyframe-vulkan-$XR_VERSION.aar"
+          test -s "$group/joyframe-vulkan/$XR_VERSION/joyframe-vulkan-$XR_VERSION.pom"
+          test -s "$group/joyframe-vulkan/$XR_VERSION/joyframe-vulkan-$XR_VERSION.module"
+          test -s "$group/joyframe-vulkan/$XR_VERSION/joyframe-vulkan-$XR_VERSION-licenses.zip"
           cp LICENSE NOTICE build/staging/
           python3 - <<'PY'
           import os, pathlib, zipfile
@@ -98,9 +199,9 @@ jobs:
     needs: build
     if: >-
       github.repository == 'Xerosigma/joyframe-kmp' &&
-      ((github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0-alpha04-xr.2') ||
+      ((github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0-alpha04-xr.3') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish == true &&
-        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/descention-xr-release')))
+        github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -130,5 +231,5 @@ jobs:
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$XR_SOURCE" --prerelease \
             --title "Joyframe $XR_VERSION (Xerosigma XR fix)" \
-            --notes "Experimental fork artifact built from source commit $XR_SOURCE. Staged Maven repository for desktop, Android, Wasm and iOS; not an upstream Maven Central release." \
+            --notes "Experimental fork artifact built from source commit $XR_SOURCE. Staged Maven repository for desktop, Android, Wasm and iOS, plus optional Android Vulkan AAR; not an upstream Maven Central release." \
             "joyframe-$XR_VERSION-maven.zip" "joyframe-$XR_VERSION-maven.zip.sha256" source-commit.txt
