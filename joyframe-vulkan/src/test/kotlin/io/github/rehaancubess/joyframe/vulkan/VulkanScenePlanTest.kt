@@ -141,6 +141,18 @@ class VulkanScenePlanTest {
         assertEquals(Vec3.ZERO, stereoSortCamera(left,right).eye)
     }
 
+    @Test fun textureUploadsBoundBytesAndCountAndKeepKeys() {
+        val textures = linkedMapOf("first" to TextureData("a", 2, 2, ByteArray(16)),
+            "large" to TextureData("b", 4, 4, ByteArray(64)),
+            "third" to TextureData("c", 1, 1, ByteArray(4)),
+            "fourth" to TextureData("d", 1, 1, ByteArray(4)),
+            "fifth" to TextureData("e", 1, 1, ByteArray(4)))
+        assertEquals(listOf(listOf("first"),listOf("large"),listOf("third","fourth"),listOf("fifth")),
+            textureUploadGroups(textures, 32, 2).map { group -> group.map { it.key } })
+        assertEquals(listOf(2,2,1), textureUploadGroups(textures, 128, 2).map { it.size })
+        assertTrue(textureUploadGroups(emptyMap()).isEmpty())
+    }
+
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {
         assertEquals(MaterialVariant(0, 0, true), materialVariant(solid, 1f))
         assertEquals(MaterialVariant(1, 0, false), materialVariant(solid, 0.4f))

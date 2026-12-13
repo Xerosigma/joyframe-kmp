@@ -70,8 +70,8 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
                 renderer.multiview = multiview
                 renderer.shadowSize = shadowSize
                 renderer.slotSerial = LongArray(frameSlots)
-                renderer.whiteTexture = NativeVulkan.uploadTexture(renderer.handle, 1, 1,
-                    byteArrayOf(-1, -1, -1, -1))
+                renderer.whiteTexture = NativeVulkan.uploadTextures(renderer.handle, intArrayOf(1, 1),
+                    arrayOf(byteArrayOf(-1, -1, -1, -1))).single()
                 return renderer
             } catch (t: Throwable) {
                 renderer.close()
@@ -108,8 +108,22 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             if (packed.indices.isNotEmpty()) {
                 staged = NativeVulkan.upload(handle, packed.vertices, packed.indices)
             }
-            for ((id, texture) in assets.textures) {
-                stagedTextures[id] = NativeVulkan.uploadTexture(handle, texture.width, texture.height, texture.rgba)
+            for (group in textureUploadGroups(assets.textures)) {
+                val dimensions = IntArray(group.size * 2)
+                val pixels = Array(group.size) { i ->
+                    val texture = group[i].value
+                    dimensions[i * 2] = texture.width
+                    dimensions[i * 2 + 1] = texture.height
+                    texture.rgba
+                }
+                val ids = NativeVulkan.uploadTextures(handle, dimensions, pixels)
+                try {
+                    check(ids.size == group.size && ids.all { it != 0L }) { "Invalid texture batch result" }
+                    for (i in group.indices) stagedTextures[group[i].key] = ids[i]
+                } catch (t: Throwable) {
+                    ids.forEach { if (it != 0L) NativeVulkan.releaseTexture(handle, it) }
+                    throw t
+                }
             }
         } catch (t: Throwable) {
             if (staged != 0L) NativeVulkan.releaseMesh(handle, staged)
@@ -285,7 +299,7 @@ private object NativeVulkan {
                         shadowVertex: ByteArray, shadowFragment: ByteArray): Long
     external fun upload(renderer: Long, vertices: FloatArray, indices: IntArray): Long
     external fun releaseMesh(renderer: Long, mesh: Long)
-    external fun uploadTexture(renderer: Long, width: Int, height: Int, rgba: ByteArray): Long
+    external fun uploadTextures(renderer: Long, dimensions: IntArray, rgba: Array<ByteArray>): LongArray
     external fun releaseTexture(renderer: Long, texture: Long)
     external fun updateFrame(renderer: Long, slot: Int, uniforms: FloatArray)
     external fun updateInstances(renderer: Long, slot: Int, instances: FloatArray)

@@ -285,3 +285,25 @@ internal fun stereoUniforms(
 /** Multiview has one draw order; sort transparent objects from the midpoint of the eyes. */
 internal fun stereoSortCamera(left: GpuCamera, right: GpuCamera): GpuCamera =
     left.copy(eye = (left.eye + right.eye) * 0.5f)
+
+/** Bound staging memory and descriptor count per synchronous upload, except an individual large texture. */
+internal fun textureUploadGroups(
+    textures: Map<String, TextureData>, maxBytes: Long = 32L * 1024 * 1024, maxCount: Int = 64,
+): List<List<Map.Entry<String, TextureData>>> {
+    require(maxBytes > 0 && maxCount > 0)
+    val groups = ArrayList<List<Map.Entry<String, TextureData>>>()
+    var group = ArrayList<Map.Entry<String, TextureData>>()
+    var bytes = 0L
+    for (entry in textures.entries) {
+        val size = entry.value.rgba.size.toLong()
+        if (group.isNotEmpty() && (size > maxBytes - bytes || group.size >= maxCount)) {
+            groups.add(group)
+            group = ArrayList()
+            bytes = 0L
+        }
+        group.add(entry)
+        bytes += size
+    }
+    if (group.isNotEmpty()) groups.add(group)
+    return groups
+}

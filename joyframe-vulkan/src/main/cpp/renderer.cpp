@@ -58,6 +58,7 @@ struct Texture {
     VkImageView view = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
+    uint32_t width = 0, height = 0, mipLevels = 1;
     explicit Texture(VkDevice d) : device(d) {}
     ~Texture() {
         if (pool) vkDestroyDescriptorPool(device, pool, nullptr);
@@ -423,10 +424,9 @@ struct Renderer {
                 0, 0, nullptr, 2, barriers, 0, nullptr);
         });
     }
-    std::unique_ptr<Texture> makeTexture(uint32_t width, uint32_t height, const void* rgba, VkDeviceSize bytes) {
+    std::unique_ptr<Texture> makeTexture(uint32_t width, uint32_t height) {
         auto tex = std::make_unique<Texture>(device);
-        Buffer staging(device);
-        upload(staging, rgba, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        tex->width = width; tex->height = height;
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = VK_FORMAT_R8G8B8A8_UNORM;
         VkFormatProperties formatProps{};
@@ -437,6 +437,7 @@ struct Renderer {
         if ((formatProps.optimalTilingFeatures & blit) == blit) {
             for (uint32_t dim = std::max(width, height); dim > 1; dim >>= 1) ++mipLevels;
         }
+        tex->mipLevels = mipLevels;
         ci.extent = {width, height, 1}; ci.mipLevels = mipLevels; ci.arrayLayers = 1;
         ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -462,47 +463,50 @@ struct Renderer {
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo = &info;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
 
-        submitImmediate([&](VkCommandBuffer cb) {
-            auto transition = [&](uint32_t first, uint32_t count, VkImageLayout oldLayout,
-                                  VkImageLayout newLayout, VkAccessFlags src, VkAccessFlags dst,
-                                  VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage) {
-                VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-                barrier.oldLayout = oldLayout; barrier.newLayout = newLayout;
-                barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                barrier.image = tex->image;
-                barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, 1};
-                barrier.srcAccessMask = src; barrier.dstAccessMask = dst;
-                vkCmdPipelineBarrier(cb, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            };
-            transition(0, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-            VkBufferImageCopy region{};
-            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.imageExtent = {width, height, 1};
-            vkCmdCopyBufferToImage(cb, staging.buffer, tex->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-            int32_t w = static_cast<int32_t>(width), h = static_cast<int32_t>(height);
-            for (uint32_t level = 1; level < mipLevels; ++level) {
-                transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-                int32_t nextW = std::max(1, w / 2), nextH = std::max(1, h / 2);
-                VkImageBlit blitRegion{};
-                blitRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
-                blitRegion.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
-                blitRegion.srcOffsets[1] = {w, h, 1};
-                blitRegion.dstOffsets[1] = {nextW, nextH, 1};
-                vkCmdBlitImage(cb, tex->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    tex->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blitRegion, VK_FILTER_LINEAR);
-                transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-                w = nextW; h = nextH;
-            }
-            transition(mipLevels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-        });
         return tex;
+    }
+    void recordTexture(VkCommandBuffer cb, const Texture& tex, VkBuffer staging, VkDeviceSize offset) {
+        const auto width = tex.width, height = tex.height, mipLevels = tex.mipLevels;
+
+        auto transition = [&](uint32_t first, uint32_t count, VkImageLayout oldLayout,
+                              VkImageLayout newLayout, VkAccessFlags src, VkAccessFlags dst,
+                              VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage) {
+            VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            barrier.oldLayout = oldLayout; barrier.newLayout = newLayout;
+            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = tex.image;
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, 1};
+            barrier.srcAccessMask = src; barrier.dstAccessMask = dst;
+            vkCmdPipelineBarrier(cb, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        };
+        transition(0, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region{};
+        region.bufferOffset = offset;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {width, height, 1};
+        vkCmdCopyBufferToImage(cb, staging, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        int32_t w = static_cast<int32_t>(width), h = static_cast<int32_t>(height);
+        for (uint32_t level = 1; level < mipLevels; ++level) {
+            transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            int32_t nextW = std::max(1, w / 2), nextH = std::max(1, h / 2);
+            VkImageBlit blitRegion{};
+            blitRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+            blitRegion.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+            blitRegion.srcOffsets[1] = {w, h, 1};
+            blitRegion.dstOffsets[1] = {nextW, nextH, 1};
+            vkCmdBlitImage(cb, tex.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blitRegion, VK_FILTER_LINEAR);
+            transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+            w = nextW; h = nextH;
+        }
+        transition(mipLevels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     }
     void upload(Buffer& dst, const void* bytes, VkDeviceSize size, VkBufferUsageFlags usage, bool persistent = false) {
         allocateBuffer(dst, size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -624,21 +628,72 @@ JNIEXPORT jlong JNICALL JNI_METHOD(upload)(JNIEnv* env, jobject, jlong renderer,
 JNIEXPORT void JNICALL JNI_METHOD(releaseMesh)(JNIEnv*, jobject, jlong renderer, jlong mesh) {
     from<Renderer*>(renderer)->meshes.erase(mesh);
 }
-JNIEXPORT jlong JNICALL JNI_METHOD(uploadTexture)(JNIEnv* env, jobject, jlong renderer,
-    jint width, jint height, jbyteArray rgba) {
+JNIEXPORT jlongArray JNICALL JNI_METHOD(uploadTextures)(JNIEnv* env, jobject, jlong renderer,
+    jintArray dimensions, jobjectArray rgba) {
     try {
         auto& r = *from<Renderer*>(renderer);
-        require(width > 0 && height > 0, "Invalid texture dimensions");
-        const uint64_t bytes = uint64_t(width) * uint64_t(height) * 4;
-        require(bytes == uint64_t(env->GetArrayLength(rgba)), "Invalid texture byte count");
-        std::vector<jbyte> pixels(static_cast<size_t>(bytes));
-        env->GetByteArrayRegion(rgba, 0, static_cast<jsize>(bytes), pixels.data());
-        require(!env->ExceptionCheck(), "Texture read failed");
-        auto tex = r.makeTexture(static_cast<uint32_t>(width), static_cast<uint32_t>(height), pixels.data(), bytes);
-        auto id = r.nextTexture++;
-        r.textures.emplace(id, std::move(tex));
-        return id;
-    } catch (const std::exception& e) { report(env, e); return 0; }
+        const jsize count = env->GetArrayLength(rgba);
+        require(count > 0 && count <= 64 && env->GetArrayLength(dimensions) == count * 2,
+            "Invalid texture batch dimensions");
+        std::vector<jint> dims(count * 2);
+        env->GetIntArrayRegion(dimensions, 0, count * 2, dims.data());
+        require(!env->ExceptionCheck(), "Texture dimensions read failed");
+        std::vector<VkDeviceSize> offsets(count);
+        VkDeviceSize total = 0;
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(r.physical, &props);
+        for (jsize i = 0; i < count; ++i) {
+            const auto w = dims[i * 2], h = dims[i * 2 + 1];
+            require(w > 0 && h > 0 && uint32_t(w) <= props.limits.maxImageDimension2D &&
+                uint32_t(h) <= props.limits.maxImageDimension2D, "Invalid texture dimensions");
+            const uint64_t bytes = uint64_t(w) * uint64_t(h) * 4;
+            auto pixels = static_cast<jbyteArray>(env->GetObjectArrayElement(rgba, i));
+            require(!env->ExceptionCheck() && pixels != nullptr, "Missing texture pixels");
+            const bool valid = bytes == uint64_t(env->GetArrayLength(pixels));
+            env->DeleteLocalRef(pixels);
+            require(valid, "Invalid texture byte count");
+            offsets[i] = total;
+            total += bytes;
+        }
+        require(total <= SIZE_MAX, "Texture staging size exceeds address space");
+        require(count == 1 || total <= 32ULL * 1024 * 1024, "Texture batch exceeds staging budget");
+        auto result = env->NewLongArray(count);
+        require(result != nullptr && !env->ExceptionCheck(), "Texture result allocation failed");
+        Buffer staging(r.device);
+        r.allocateBuffer(staging, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(vkMapMemory(r.device, staging.memory, 0, total, 0, &staging.mapped), "vkMapMemory(textures)");
+        std::vector<std::unique_ptr<Texture>> pending;
+        pending.reserve(count);
+        for (jsize i = 0; i < count; ++i) {
+            auto pixels = static_cast<jbyteArray>(env->GetObjectArrayElement(rgba, i));
+            require(!env->ExceptionCheck() && pixels != nullptr, "Missing texture pixels");
+            env->GetByteArrayRegion(pixels, 0, env->GetArrayLength(pixels),
+                reinterpret_cast<jbyte*>(static_cast<uint8_t*>(staging.mapped) + offsets[i]));
+            env->DeleteLocalRef(pixels);
+            require(!env->ExceptionCheck(), "Texture read failed");
+            pending.push_back(r.makeTexture(static_cast<uint32_t>(dims[i*2]), static_cast<uint32_t>(dims[i*2+1])));
+        }
+        r.submitImmediate([&](VkCommandBuffer cb) {
+            for (jsize i = 0; i < count; ++i)
+                r.recordTexture(cb, *pending[i], staging.buffer, offsets[i]);
+        });
+        // Publish only after every image is ready. Roll back partial map insertion on failure.
+        std::vector<jlong> ids(count, 0);
+        try {
+            for (jsize i = 0; i < count; ++i) {
+                const auto id = r.nextTexture++;
+                r.textures.emplace(id, std::move(pending[i]));
+                ids[i] = id;
+            }
+            env->SetLongArrayRegion(result, 0, count, ids.data());
+            require(!env->ExceptionCheck(), "Texture result write failed");
+        } catch (...) {
+            for (auto id : ids) if (id) r.textures.erase(id);
+            throw;
+        }
+        return result;
+    } catch (const std::exception& e) { report(env, e); return nullptr; }
 }
 JNIEXPORT void JNICALL JNI_METHOD(releaseTexture)(JNIEnv*, jobject, jlong renderer, jlong texture) {
     from<Renderer*>(renderer)->textures.erase(texture);
