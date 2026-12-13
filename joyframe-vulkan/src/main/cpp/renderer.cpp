@@ -68,6 +68,8 @@ struct Texture {
 };
 struct FrameSlot {
     Buffer uniform;
+    std::unique_ptr<Buffer> instances;
+    size_t instanceCapacity = 0, instanceCount = 0;
     VkDevice device;
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkImage shadow = VK_NULL_HANDLE;
@@ -154,9 +156,6 @@ struct Renderer {
         skyFrag = shader(env, sf);
         shadowVert = shader(env, shv);
         shadowFrag = shader(env, shf);
-        VkPushConstantRange range{};
-        range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        range.size = DRAW_FLOATS * sizeof(float);
         VkDescriptorSetLayoutBinding frameBindings[] = {
             {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
             {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}
@@ -168,8 +167,6 @@ struct Renderer {
         VkDescriptorSetLayout sets[] = {frameLayout, textureLayout};
         VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         ci.setLayoutCount = 2; ci.pSetLayouts = sets;
-        ci.pushConstantRangeCount = 1;
-        ci.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device, &ci, nullptr, &layout), "vkCreatePipelineLayout");
         VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cp.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT; cp.queueFamilyIndex = queueFamily;
@@ -362,6 +359,24 @@ struct Renderer {
         auto& buffer = frames.at(slot)->uniform;
         std::memcpy(buffer.mapped, data, FRAME_FLOATS * sizeof(float));
     }
+    void writeInstances(uint32_t slotIndex, const float* data, size_t count) {
+        auto& slot = *frames.at(slotIndex);
+        if (count == 0) { slot.instanceCount = 0; return; }
+        if (count > slot.instanceCapacity) {
+            // Only a retired slot may be updated by the host. Grow amortized; keep old
+            // allocation if allocation or mapping fails.
+            size_t capacity = std::max(count, std::max<size_t>(64, slot.instanceCapacity * 2));
+            auto next = std::make_unique<Buffer>(device);
+            VkDeviceSize bytes = VkDeviceSize(capacity) * DRAW_FLOATS * sizeof(float);
+            allocateBuffer(*next, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            check(vkMapMemory(device, next->memory, 0, bytes, 0, &next->mapped), "vkMapMemory(instances)");
+            slot.instances = std::move(next);
+            slot.instanceCapacity = capacity;
+        }
+        std::memcpy(slot.instances->mapped, data, count * DRAW_FLOATS * sizeof(float));
+        slot.instanceCount = count;
+    }
     // Shared host-visible staging and device-local destination allocation.
     void allocateBuffer(Buffer& dst, VkDeviceSize size, VkBufferUsageFlags usage,
                         VkMemoryPropertyFlags flags) {
@@ -504,15 +519,28 @@ struct Renderer {
         stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = shadow ? shadowVert : sky ? skyVert : vert; stages[0].pName = "main";
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = shadow ? shadowFrag : sky ? skyFrag : frag; stages[1].pName = "main";
-        VkVertexInputBindingDescription binding{0, VERTEX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputBindingDescription bindings[] = {
+            {0, VERTEX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX},
+            {1, DRAW_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_INSTANCE}
+        };
         VkVertexInputAttributeDescription attr[] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 3 * sizeof(float)},
-            {2, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}
+            {2, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)},
+            {3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+            {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+            {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
+            {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
+            {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 64},
+            {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 80},
+            {9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 96},
+            {10, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 112},
         };
+        VkVertexInputAttributeDescription shadowAttr[] = {attr[0], attr[3], attr[4], attr[5], attr[6]};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        vi.vertexBindingDescriptionCount = sky ? 0 : 1; vi.pVertexBindingDescriptions = &binding;
-        vi.vertexAttributeDescriptionCount = sky ? 0 : shadow ? 1 : 3; vi.pVertexAttributeDescriptions = attr;
+        vi.vertexBindingDescriptionCount = sky ? 0 : 2; vi.pVertexBindingDescriptions = bindings;
+        vi.vertexAttributeDescriptionCount = sky ? 0 : shadow ? 5 : 11;
+        vi.pVertexAttributeDescriptions = shadow ? shadowAttr : attr;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -622,6 +650,16 @@ JNIEXPORT void JNICALL JNI_METHOD(updateFrame)(JNIEnv* env, jobject, jlong rende
         from<Renderer*>(renderer)->writeFrame(static_cast<uint32_t>(slot), data.data());
     } catch (const std::exception& e) { report(env, e); }
 }
+JNIEXPORT void JNICALL JNI_METHOD(updateInstances)(JNIEnv* env, jobject, jlong renderer, jint slot, jfloatArray instances) {
+    try {
+        auto count = env->GetArrayLength(instances);
+        require(slot >= 0 && count % DRAW_FLOATS == 0, "Invalid instance data");
+        std::vector<float> data(count);
+        if (count) env->GetFloatArrayRegion(instances, 0, count, data.data());
+        require(!env->ExceptionCheck(), "Instance data read failed");
+        from<Renderer*>(renderer)->writeInstances(static_cast<uint32_t>(slot), data.data(), count / DRAW_FLOATS);
+    } catch (const std::exception& e) { report(env, e); }
+}
 JNIEXPORT void JNICALL JNI_METHOD(prewarm)(JNIEnv* env, jobject, jlong renderer, jint blend, jint cull, jboolean depthWrite) {
     try { from<Renderer*>(renderer)->pipeline(blend, cull, depthWrite == JNI_TRUE); }
     catch (const std::exception& e) { report(env, e); }
@@ -651,30 +689,6 @@ JNIEXPORT void JNICALL JNI_METHOD(beginShadow)(JNIEnv* env, jobject, jlong rende
         vkCmdSetScissor(cb, 0, 1, &begin.renderArea);
     } catch (const std::exception& e) { report(env, e); }
 }
-JNIEXPORT void JNICALL JNI_METHOD(drawShadow)(JNIEnv* env, jobject, jlong renderer, jlong command,
-    jlong mesh, jint first, jint count, jint baseVertex, jint frameSlot, jfloatArray push, jint cull) {
-    try {
-        auto& r = *from<Renderer*>(renderer);
-        auto& m = *r.meshes.at(mesh);
-        require(first >= 0 && count > 0 && count % 3 == 0 &&
-            uint64_t(first) + uint64_t(count) <= m.count && baseVertex >= 0 &&
-            uint32_t(baseVertex) < m.vertexCount, "Invalid shadow draw range");
-        require(frameSlot >= 0 && env->GetArrayLength(push) == DRAW_FLOATS, "Invalid shadow draw uniforms");
-        std::array<float, DRAW_FLOATS> data{};
-        env->GetFloatArrayRegion(push, 0, DRAW_FLOATS, data.data());
-        require(!env->ExceptionCheck(), "Shadow push constant read failed");
-        auto cb = from<VkCommandBuffer>(command);
-        auto set = r.frames.at(static_cast<size_t>(frameSlot))->set;
-        const VkDeviceSize offset = 0;
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.pipeline(0, cull, true, false, true));
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &set, 0, nullptr);
-        vkCmdBindVertexBuffers(cb, 0, 1, &m.vertex.buffer, &offset);
-        vkCmdBindIndexBuffer(cb, m.index.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdPushConstants(cb, r.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0, sizeof(data), data.data());
-        vkCmdDrawIndexed(cb, static_cast<uint32_t>(count), 1, static_cast<uint32_t>(first), baseVertex, 0);
-    } catch (const std::exception& e) { report(env, e); }
-}
 JNIEXPORT void JNICALL JNI_METHOD(endShadow)(JNIEnv*, jobject, jlong command) {
     vkCmdEndRenderPass(from<VkCommandBuffer>(command));
 }
@@ -689,29 +703,54 @@ JNIEXPORT void JNICALL JNI_METHOD(drawSky)(JNIEnv* env, jobject, jlong renderer,
         vkCmdDraw(cb, 3, 1, 0, 0);
     } catch (const std::exception& e) { report(env, e); }
 }
-JNIEXPORT void JNICALL JNI_METHOD(draw)(JNIEnv* env, jobject, jlong renderer, jlong command, jlong mesh,
-    jint first, jint count, jint baseVertex, jint frameSlot, jlong texture, jfloatArray push, jint blend, jint cull, jboolean depthWrite) {
+JNIEXPORT void JNICALL JNI_METHOD(drawBatches)(JNIEnv* env, jobject, jlong renderer, jlong command, jlong mesh,
+    jint frameSlot, jintArray commands, jlongArray textures, jboolean shadow) {
     try {
+        constexpr int STRIDE = 7;
         auto& r = *from<Renderer*>(renderer);
+        require(frameSlot >= 0, "Invalid frame slot");
+        auto& slot = *r.frames.at(static_cast<size_t>(frameSlot));
         auto& m = *r.meshes.at(mesh);
-        require(first >= 0 && count > 0 && count % 3 == 0 &&
-            uint64_t(first) + uint64_t(count) <= m.count && baseVertex >= 0 &&
-            uint32_t(baseVertex) < m.vertexCount, "Invalid draw range");
-        require(frameSlot >= 0 && env->GetArrayLength(push) == DRAW_FLOATS, "Invalid draw uniforms");
-        std::array<float, DRAW_FLOATS> data{};
-        env->GetFloatArrayRegion(push, 0, DRAW_FLOATS, data.data());
-        require(!env->ExceptionCheck(), "Push constant read failed");
-        auto pipe = r.pipeline(blend, cull, depthWrite == JNI_TRUE);
+        auto count = env->GetArrayLength(commands);
+        require(count % STRIDE == 0 && env->GetArrayLength(textures) == count / STRIDE, "Invalid batch arrays");
+        std::vector<jint> cmds(count);
+        std::vector<jlong> tex(count / STRIDE);
+        if (!count) return;
+        env->GetIntArrayRegion(commands, 0, count, cmds.data());
+        if (!env->ExceptionCheck()) env->GetLongArrayRegion(textures, 0, count / STRIDE, tex.data());
+        require(!env->ExceptionCheck() && slot.instances != nullptr, "Batch data read failed");
+        const bool depthOnly = shadow == JNI_TRUE;
         auto cb = from<VkCommandBuffer>(command);
-        const VkDeviceSize offset = 0;
-        VkDescriptorSet sets[] = {r.frames.at(static_cast<size_t>(frameSlot))->set, r.textures.at(texture)->set};
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 2, sets, 0, nullptr);
-        vkCmdBindVertexBuffers(cb, 0, 1, &m.vertex.buffer, &offset);
+        VkBuffer buffers[] = {m.vertex.buffer, slot.instances->buffer};
+        const VkDeviceSize offsets[] = {0, 0};
+        vkCmdBindVertexBuffers(cb, 0, 2, buffers, offsets);
         vkCmdBindIndexBuffer(cb, m.index.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdPushConstants(cb, r.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0, sizeof(data), data.data());
-        vkCmdDrawIndexed(cb, static_cast<uint32_t>(count), 1, static_cast<uint32_t>(first), baseVertex, 0);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &slot.set, 0, nullptr);
+        VkPipeline lastPipeline = VK_NULL_HANDLE;
+        VkDescriptorSet lastTexture = VK_NULL_HANDLE;
+        for (int i = 0; i < count; i += STRIDE) {
+            const int first = cmds[i], indices = cmds[i+1], base = cmds[i+2];
+            const int start = cmds[i+3], instances = cmds[i+4], blend = cmds[i+5], variant = cmds[i+6];
+            require(first >= 0 && indices > 0 && indices % 3 == 0 &&
+                uint64_t(first) + uint64_t(indices) <= m.count && base >= 0 &&
+                uint32_t(base) < m.vertexCount && start >= 0 && instances > 0 &&
+                uint64_t(start) + uint64_t(instances) <= slot.instanceCount &&
+                variant >= 0 && variant <= 5, "Invalid batch range or variant");
+            auto pipe = r.pipeline(blend, variant / 2, (variant & 1) != 0, false, depthOnly);
+            if (pipe != lastPipeline) {
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+                lastPipeline = pipe;
+            }
+            if (!depthOnly) {
+                auto set = r.textures.at(tex[i / STRIDE])->set;
+                if (set != lastTexture) {
+                    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 1, 1, &set, 0, nullptr);
+                    lastTexture = set;
+                }
+            }
+            vkCmdDrawIndexed(cb, static_cast<uint32_t>(indices), static_cast<uint32_t>(instances),
+                static_cast<uint32_t>(first), base, static_cast<uint32_t>(start));
+        }
     } catch (const std::exception& e) { report(env, e); }
 }
 JNIEXPORT void JNICALL JNI_METHOD(destroy)(JNIEnv*, jobject, jlong renderer) { delete from<Renderer*>(renderer); }

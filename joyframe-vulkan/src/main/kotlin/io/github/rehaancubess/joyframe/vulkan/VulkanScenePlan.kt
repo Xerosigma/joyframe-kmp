@@ -194,3 +194,78 @@ internal fun frameUniforms(
     values(152, surge.deathX, surge.deathZ, surge.deathEnvelope, vortex.deathIntensity)
     return out
 }
+
+internal const val BATCH_INTS = 7
+internal data class DrawBatch(
+    val meshId: String, val first: Int, val count: Int,
+    val firstInstance: Int, val instanceCount: Int,
+    val blend: Int, val cull: Int, val depthWrite: Boolean, val textureId: String?,
+)
+internal data class InstancePlan(val instances: FloatArray, val color: List<DrawBatch>, val shadow: List<DrawBatch>)
+private data class BatchKey(
+    val meshId: String, val first: Int, val count: Int,
+    val blend: Int, val cull: Int, val depthWrite: Boolean, val textureId: String?,
+)
+
+/**
+ * Instance records are contiguous for each batch; native firstInstance selects the first record.
+ * Only contiguous runs of depth-writing opaque draws may be regrouped. Ordered passes retain
+ * their exact order (including depth-disabled opaque and transparent objects).
+ * Shadow batches use a separate contiguous range; material texture is irrelevant to depth-only.
+ */
+internal fun instancePlan(draws: List<FlatDraw>): InstancePlan {
+    val records = FloatArray(Math.multiplyExact(
+        Math.addExact(draws.size, draws.count { it.castsShadow }), DRAW_FLOATS))
+    var cursor = 0
+    fun emit(key: BatchKey, group: List<FlatDraw>, into: MutableList<DrawBatch>) {
+        val first = cursor
+        for (draw in group) {
+            require(draw.push.size == DRAW_FLOATS)
+            draw.push.copyInto(records, cursor * DRAW_FLOATS)
+            cursor++
+        }
+        into.add(DrawBatch(key.meshId, key.first, key.count, first, group.size,
+            key.blend, key.cull, key.depthWrite, key.textureId))
+    }
+    fun colorKey(d: FlatDraw) = BatchKey(d.meshId, d.first, d.count,
+        d.blend, d.cull, d.depthWrite, d.textureId)
+    val color = ArrayList<DrawBatch>()
+    val pending = LinkedHashMap<BatchKey, MutableList<FlatDraw>>()
+    fun flush() {
+        for ((key, group) in pending) emit(key, group, color)
+        pending.clear()
+    }
+    for (draw in draws) {
+        val key = colorKey(draw)
+        if (draw.blend == 0 && draw.depthWrite) pending.getOrPut(key) { ArrayList() }.add(draw)
+        else { flush(); emit(key, listOf(draw), color) }
+    }
+    flush()
+    val shadow = ArrayList<DrawBatch>()
+    val casters = draws.filter { it.castsShadow }.groupBy {
+        BatchKey(it.meshId, it.first, it.count, 0, if (it.cull == 0) 0 else 1, true, null)
+    }
+    for ((key, group) in casters) emit(key, group, shadow)
+    check(cursor * DRAW_FLOATS == records.size)
+    return InstancePlan(records, color, shadow)
+}
+
+internal data class NativeBatches(val commands: IntArray, val textures: LongArray)
+internal fun encodeBatches(batches: List<DrawBatch>, slices: Map<String, MeshSlice>,
+                           texture: (String?) -> Long): NativeBatches {
+    val commands = IntArray(Math.multiplyExact(batches.size, BATCH_INTS))
+    val textures = LongArray(batches.size)
+    for ((i, batch) in batches.withIndex()) {
+        val slice = slices.getValue(batch.meshId)
+        val o = i * BATCH_INTS
+        commands[o] = Math.addExact(slice.firstIndex, batch.first)
+        commands[o+1] = batch.count
+        commands[o+2] = slice.baseVertex
+        commands[o+3] = batch.firstInstance
+        commands[o+4] = batch.instanceCount
+        commands[o+5] = batch.blend
+        commands[o+6] = batch.cull * 2 + if (batch.depthWrite) 1 else 0
+        textures[i] = texture(batch.textureId)
+    }
+    return NativeBatches(commands, textures)
+}

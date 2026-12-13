@@ -12,9 +12,6 @@ layout(set=0,binding=0,std140) uniform Frame {
     vec4 vortexMask; vec4 vortexSpin; vec4 vortexChurn; vec4 vortexLook;
     vec4 vortexHull; vec4 vortexDeath;
 } frame;
-layout(push_constant) uniform Draw {
-    mat4 model;
-    vec4 color; vec4 emissive; vec4 material; vec4 water;
-} pc;
+layout(location=3) in mat4 instanceModel;
 layout(location=0) in vec3 position;
-void main() { gl_Position = frame.lightViewProjection * pc.model * vec4(position, 1.0); }
+void main() { gl_Position = frame.lightViewProjection * instanceModel * vec4(position, 1.0); }

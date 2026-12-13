@@ -124,7 +124,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         internal val generation: Long,
         internal val width: Int,
         internal val height: Int,
-        internal val draws: List<FlatDraw>,
+        internal val batches: InstancePlan,
     )
 
     /**
@@ -148,13 +148,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         if (shadows && frame.lights.any { it.castsShadow }) {
             NativeVulkan.beginShadow(handle, commandBuffer, frameSlot)
             try {
-                for (draw in view.draws) {
-                    if (!draw.castsShadow) continue
-                    val slice = slices.getValue(draw.meshId)
-                    NativeVulkan.drawShadow(handle, commandBuffer, bank,
-                        slice.firstIndex + draw.first, draw.count, slice.baseVertex,
-                        frameSlot, draw.push, if (draw.cull == 0) 0 else 1)
-                }
+                recordBatches(view, commandBuffer, true)
             } finally {
                 NativeVulkan.endShadow(commandBuffer)
             }
@@ -176,12 +170,13 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             // Shared scene target, rather than a different focus for each stereo eye.
             GpuDrawMatrices.vulkanShadowViewProjection(it.direction, frame.camera.target, shadowSize)
         } else null
-        val draws = collectDraws(frame, camera)
+        val batches = instancePlan(collectDraws(frame, camera))
         val serial = ++nextSerial
         slotSerial[frameSlot] = serial
         NativeVulkan.updateFrame(handle, frameSlot, frameUniforms(frame, camera, vp, aspect,
             frustum, lightVp, shadowSize))
-        return PreparedView(this, commandBuffer, frameSlot, serial, generation, width, height, draws)
+        NativeVulkan.updateInstances(handle, frameSlot, batches.instances)
+        return PreparedView(this, commandBuffer, frameSlot, serial, generation, width, height, batches)
     }
 
     /** Record into the host's already begun inline color/depth pass. Consumes a prepared view. */
@@ -194,13 +189,17 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         slotSerial[view.slot] = 0L
         NativeVulkan.viewport(commandBuffer, x, y, view.width, view.height)
         if (drawSky) NativeVulkan.drawSky(handle, commandBuffer, view.slot)
-        for (draw in view.draws) {
-            val slice = slices.getValue(draw.meshId)
-            NativeVulkan.draw(handle, commandBuffer, bank,
-                slice.firstIndex + draw.first, draw.count, slice.baseVertex, view.slot,
-                draw.textureId?.let(textures::getValue) ?: whiteTexture,
-                draw.push, draw.blend, draw.cull, draw.depthWrite)
+        recordBatches(view, commandBuffer, false)
+    }
+
+    private fun recordBatches(view: PreparedView, commandBuffer: Long, shadow: Boolean) {
+        val batches = if (shadow) view.batches.shadow else view.batches.color
+        if (batches.isEmpty()) return
+        val encoded = encodeBatches(batches, slices) { id ->
+            if (shadow) 0L else id?.let(textures::getValue) ?: whiteTexture
         }
+        NativeVulkan.drawBatches(handle, commandBuffer, bank, view.slot,
+            encoded.commands, encoded.textures, shadow)
     }
 
     /** Compatibility path for hosts that only expose an active render pass. Shadows are off. */
@@ -238,14 +237,13 @@ private object NativeVulkan {
     external fun uploadTexture(renderer: Long, width: Int, height: Int, rgba: ByteArray): Long
     external fun releaseTexture(renderer: Long, texture: Long)
     external fun updateFrame(renderer: Long, slot: Int, uniforms: FloatArray)
+    external fun updateInstances(renderer: Long, slot: Int, instances: FloatArray)
     external fun prewarm(renderer: Long, blend: Int, cull: Int, depthWrite: Boolean)
     external fun viewport(command: Long, x: Int, y: Int, width: Int, height: Int)
     external fun beginShadow(renderer: Long, command: Long, frameSlot: Int)
-    external fun drawShadow(renderer: Long, command: Long, mesh: Long, first: Int, count: Int,
-                            baseVertex: Int, frameSlot: Int, push: FloatArray, cull: Int)
     external fun endShadow(command: Long)
     external fun drawSky(renderer: Long, command: Long, frameSlot: Int)
-    external fun draw(renderer: Long, command: Long, mesh: Long, first: Int, count: Int, baseVertex: Int, frameSlot: Int, texture: Long,
-                      push: FloatArray, blend: Int, cull: Int, depthWrite: Boolean)
+    external fun drawBatches(renderer: Long, command: Long, mesh: Long, frameSlot: Int,
+                             commands: IntArray, textures: LongArray, shadow: Boolean)
     external fun destroy(renderer: Long)
 }

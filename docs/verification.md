@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+Instancing checkpoint: source adds vertex-rate instance records, native batch calls, state caching and opaque/shadow instancing while keeping ordered draws separate. New planner tests authored; native and shader execution unverified.
+
 Resource optimization checkpoint: device-local geometry transfer, persistently mapped frame uniforms and capability-gated mip generation. Native compilation and execution still unverified; earlier Kotlin evidence does not cover these changes.
 
 Environment checkpoint `6d9660d5f276a6900faa9486a7cfda297b780b4c`: isolated Kotlin/JVM smoke harness passed 11 checks. Eight exact committed source blobs verified, including GpuDrawMatrices.kt (`01b5ba19b939a0dfbdaea6a5b2ad0af1319e2a86`), VulkanScenePlan.kt (`915caf5d150bbbec16b8731b30907a24868f3727`), WaterSurface.kt (`8f949ebe918ec5c606b77b71f5d5860227e1693d`), WaterVortex.kt (`2e6a72e55f772e62f6ee45a64e24bdb6d849506c`) and the unchanged scene/math/frustum files. Only defaultWaterQuality was supplied as a platform fixture (High). Compiled with `kotlinc -Xmulti-platform *.kt -d smoke-env-classes` and executed `kotlin -classpath smoke-env-classes io.github.rehaancubess.joyframe.vulkan.SmokeKt`. Passed the previous eight checks plus asymmetric sky/actual water uniform packing, CPU emulation of GLSL wave height/slope versus shared physics with nondefault animation speed, and shadow depth/caster selection. Native C++, GLSL/SPIR-V, Android build and actual GPU output remain unverified. Earlier results are retained below.

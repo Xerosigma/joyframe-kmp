@@ -16,19 +16,18 @@ layout(set=0,binding=0,std140) uniform Frame {
     vec4 vortexMask; vec4 vortexSpin; vec4 vortexChurn; vec4 vortexLook;
     vec4 vortexHull; vec4 vortexDeath;
 } frame;
-layout(push_constant) uniform Draw {
-    mat4 model;
-    vec4 color; vec4 emissive; vec4 material; vec4 water;
-} pc;
+layout(location=6) flat in vec4 drawColor;
+layout(location=7) flat in vec4 drawEmissive;
+layout(location=8) flat in vec4 drawMaterial;
+layout(location=9) flat in vec4 drawWater;
 layout(set=1,binding=0) uniform sampler2D uAlbedo;
 layout(set=0,binding=1) uniform sampler2DShadow uShadowMap;
 #define uViewProjection frame.viewProjection
 #define uLightViewProjection frame.lightViewProjection
-#define uModel pc.model
 #define uTime frame.fogParams.w
-#define uWaterShade pc.water.x
-#define uVortex pc.water.y
-#define uFoam pc.water.zw
+#define uWaterShade drawWater.x
+#define uVortex drawWater.y
+#define uFoam drawWater.zw
 #define uCameraPosition frame.eye
 #define uLightDirection frame.keyDirection
 #define uLightColor frame.keyColor
@@ -38,9 +37,9 @@ layout(set=0,binding=1) uniform sampler2DShadow uShadowMap;
 #define uFogColor frame.fogColor
 #define uFogParams frame.fogParams
 #define uShadowParams frame.shadowParams
-#define uBaseColor pc.color
-#define uEmissive pc.emissive
-#define uMaterialParams pc.material
+#define uBaseColor drawColor
+#define uEmissive drawEmissive
+#define uMaterialParams drawMaterial
 #define uWaterWaves frame.waterWaves
 #define uWaterShallow frame.waterShallow
 #define uWaterDeep frame.waterDeep

@@ -103,6 +103,26 @@ class VulkanScenePlanTest {
         assertEquals(0.72f, data[66], 0f)
     }
 
+    @Test fun instanceBatchesPreserveOrderedDrawsAndShadowOffsets() {
+        fun draw(id: String, tag: Float, blend: Int = 0, depth: Boolean = true, caster: Boolean = true,
+                 texture: String? = null) = FlatDraw(id, 0, 3,
+            FloatArray(DRAW_FLOATS).also { it[12] = tag }, blend, 0, depth, tag, texture, caster)
+        val draws = listOf(draw("a",1f), draw("b",2f), draw("a",3f),
+            draw("a",4f,depth=false,caster=false), draw("a",5f),
+            draw("a",6f,blend=1,depth=false,caster=false), draw("a",7f,blend=1,depth=false,caster=false))
+        val plan = instancePlan(draws)
+        assertEquals(listOf(2,1,1,1,1,1), plan.color.map { it.instanceCount })
+        assertEquals(listOf(0,2,3,4,5,6), plan.color.map { it.firstInstance })
+        assertEquals(listOf(3,1), plan.shadow.map { it.instanceCount })
+        assertEquals(listOf(7,10), plan.shadow.map { it.firstInstance })
+        val tags = (0 until plan.instances.size / DRAW_FLOATS).map { plan.instances[it * DRAW_FLOATS + 12] }
+        assertEquals(listOf(1f,3f,2f,4f,5f,6f,7f,1f,3f,5f,2f), tags)
+        val encoded = encodeBatches(plan.color, mapOf("a" to MeshSlice(0,0), "b" to MeshSlice(3,3))) { 42L }
+        assertArrayEquals(intArrayOf(0,3,0,0,2,0,1,3,3,3,2,1,0,1), encoded.commands.copyOfRange(0,14))
+        assertArrayEquals(LongArray(6) { 42L }, encoded.textures)
+        assertTrue(instancePlan(emptyList()).instances.isEmpty())
+    }
+
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {
         assertEquals(MaterialVariant(0, 0, true), materialVariant(solid, 1f))
         assertEquals(MaterialVariant(1, 0, false), materialVariant(solid, 0.4f))

@@ -16,17 +16,22 @@ layout(set=0,binding=0,std140) uniform Frame {
     vec4 vortexMask; vec4 vortexSpin; vec4 vortexChurn; vec4 vortexLook;
     vec4 vortexHull; vec4 vortexDeath;
 } frame;
-layout(push_constant) uniform Draw {
-    mat4 model;
-    vec4 color; vec4 emissive; vec4 material; vec4 water;
-} pc;
+layout(location=3) in mat4 instanceModel;
+layout(location=7) in vec4 instanceColor;
+layout(location=8) in vec4 instanceEmissive;
+layout(location=9) in vec4 instanceMaterial;
+layout(location=10) in vec4 instanceWater;
+layout(location=6) flat out vec4 drawColor;
+layout(location=7) flat out vec4 drawEmissive;
+layout(location=8) flat out vec4 drawMaterial;
+layout(location=9) flat out vec4 drawWater;
 #define uViewProjection frame.viewProjection
 #define uLightViewProjection frame.lightViewProjection
-#define uModel pc.model
+#define uModel instanceModel
 #define uTime frame.fogParams.w
-#define uWaterShade pc.water.x
-#define uVortex pc.water.y
-#define uFoam pc.water.zw
+#define uWaterShade instanceWater.x
+#define uVortex instanceWater.y
+#define uFoam instanceWater.zw
 #define uCameraPosition frame.eye
 #define uLightDirection frame.keyDirection
 #define uLightColor frame.keyColor
@@ -36,9 +41,9 @@ layout(push_constant) uniform Draw {
 #define uFogColor frame.fogColor
 #define uFogParams frame.fogParams
 #define uShadowParams frame.shadowParams
-#define uBaseColor pc.color
-#define uEmissive pc.emissive
-#define uMaterialParams pc.material
+#define uBaseColor instanceColor
+#define uEmissive instanceEmissive
+#define uMaterialParams instanceMaterial
 #define uWaterWaves frame.waterWaves
 #define uWaterShallow frame.waterShallow
 #define uWaterDeep frame.waterDeep
@@ -98,8 +103,12 @@ vec3 waterWaves(vec2 position, float time) {
 }
 
 void main() {
+    drawColor = instanceColor;
+    drawEmissive = instanceEmissive;
+    drawMaterial = instanceMaterial;
+    drawWater = instanceWater;
     vec4 world = uModel * vec4(aPosition, 1.0);
-    mat3 basis = mat3(pc.model);
+    mat3 basis = mat3(instanceModel);
     mat3 cof = mat3(cross(basis[1],basis[2]), cross(basis[2],basis[0]), cross(basis[0],basis[1]));
     float determinant = dot(basis[0], cof[0]);
     vec3 normal = cof * aNormal * (determinant < 0.0 ? -1.0 : 1.0);
