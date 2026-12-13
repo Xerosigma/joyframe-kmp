@@ -47,7 +47,7 @@ struct Mesh {
     uint32_t count = 0, vertexCount = 0;
     explicit Mesh(VkDevice d) : vertex(d), index(d) {}
 };
-constexpr uint32_t VERTEX_FLOATS = 8, DRAW_FLOATS = 28, FRAME_FLOATS = 48;
+constexpr uint32_t VERTEX_FLOATS = 8, DRAW_FLOATS = 32, FRAME_FLOATS = 156;
 struct Texture {
     VkDevice device;
     VkImage image = VK_NULL_HANDLE;
@@ -75,6 +75,7 @@ struct Renderer {
     uint32_t subpass;
     VkSampleCountFlagBits samples;
     VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
+    VkShaderModule skyVert = VK_NULL_HANDLE, skyFrag = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkQueue queue;
     uint32_t queueFamily, slotCount;
@@ -105,6 +106,8 @@ struct Renderer {
         if (uploads) vkDestroyCommandPool(device, uploads, nullptr);
         if (vert) vkDestroyShaderModule(device, vert, nullptr);
         if (frag) vkDestroyShaderModule(device, frag, nullptr);
+        if (skyVert) vkDestroyShaderModule(device, skyVert, nullptr);
+        if (skyFrag) vkDestroyShaderModule(device, skyFrag, nullptr);
     }
     VkShaderModule shader(JNIEnv* env, jbyteArray code) {
         const auto size = env->GetArrayLength(code);
@@ -120,9 +123,11 @@ struct Renderer {
         check(vkCreateShaderModule(device, &ci, nullptr, &out), "vkCreateShaderModule");
         return out;
     }
-    void init(JNIEnv* env, jbyteArray vs, jbyteArray fs) {
+    void init(JNIEnv* env, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf) {
         vert = shader(env, vs);
         frag = shader(env, fs);
+        skyVert = shader(env, sv);
+        skyFrag = shader(env, sf);
         VkPushConstantRange range{};
         range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         range.size = DRAW_FLOATS * sizeof(float);
@@ -157,6 +162,7 @@ struct Renderer {
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
             frames.push_back(std::move(slot));
         }
+        pipeline(0, 0, false, true);
     }
     VkDescriptorSetLayout makeLayout(VkDescriptorType type, VkShaderStageFlags stages) {
         VkDescriptorSetLayoutBinding binding{0, type, 1, stages, nullptr};
@@ -302,17 +308,17 @@ struct Renderer {
         std::memcpy(mapped, bytes, static_cast<size_t>(size));
         vkUnmapMemory(device, dst.memory);
     }
-    VkPipeline pipeline(int blend, int cull, bool depthWrite) {
+    VkPipeline pipeline(int blend, int cull, bool depthWrite, bool sky = false) {
         require(blend >= 0 && blend <= 2 && cull >= 0 && cull <= 2, "Invalid pipeline variant");
-        const int key = blend * 6 + cull * 2 + int(depthWrite);
+        const int key = (sky ? 18 : 0) + blend * 6 + cull * 2 + int(depthWrite);
         auto found = pipelines.find(key);
         if (found != pipelines.end()) return found->second;
         // Reserve map node before creating GPU resources, so allocation failures cannot leak them.
         auto slot = pipelines.emplace(key, VK_NULL_HANDLE).first;
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = vert; stages[0].pName = "main";
-        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = frag; stages[1].pName = "main";
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = sky ? skyVert : vert; stages[0].pName = "main";
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = sky ? skyFrag : frag; stages[1].pName = "main";
         VkVertexInputBindingDescription binding{0, VERTEX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attr[] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
@@ -320,8 +326,8 @@ struct Renderer {
             {2, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}
         };
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &binding;
-        vi.vertexAttributeDescriptionCount = 3; vi.pVertexAttributeDescriptions = attr;
+        vi.vertexBindingDescriptionCount = sky ? 0 : 1; vi.pVertexBindingDescriptions = &binding;
+        vi.vertexAttributeDescriptionCount = sky ? 0 : 3; vi.pVertexAttributeDescriptions = attr;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -334,7 +340,7 @@ struct Renderer {
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = samples;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        ds.depthTestEnable = VK_TRUE; ds.depthWriteEnable = depthWrite; ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        ds.depthTestEnable = sky ? VK_FALSE : VK_TRUE; ds.depthWriteEnable = sky ? VK_FALSE : depthWrite; ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         VkPipelineColorBlendAttachmentState ba{};
         ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         ba.blendEnable = blend != 0;
@@ -367,12 +373,12 @@ struct Renderer {
 #define JNI_METHOD(name) Java_io_github_rehaancubess_joyframe_vulkan_NativeVulkan_##name
 extern "C" {
 JNIEXPORT jlong JNICALL JNI_METHOD(create)(JNIEnv* env, jobject, jlong physical, jlong device,
-    jlong pass, jint subpass, jint samples, jlong queue, jint family, jint slots, jbyteArray vs, jbyteArray fs) {
+    jlong pass, jint subpass, jint samples, jlong queue, jint family, jint slots, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf) {
     try {
         auto r = std::make_unique<Renderer>(from<VkPhysicalDevice>(physical), from<VkDevice>(device),
             from<VkRenderPass>(pass), static_cast<uint32_t>(subpass), static_cast<VkSampleCountFlagBits>(samples),
             from<VkQueue>(queue), static_cast<uint32_t>(family), static_cast<uint32_t>(slots));
-        r->init(env, vs, fs);
+        r->init(env, vs, fs, sv, sf);
         return to(r.release());
     } catch (const std::exception& e) { report(env, e); return 0; }
 }
@@ -440,6 +446,17 @@ JNIEXPORT void JNICALL JNI_METHOD(viewport)(JNIEnv*, jobject, jlong command, jin
     VkRect2D rect{{x, y}, {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}};
     vkCmdSetViewport(cb, 0, 1, &vp);
     vkCmdSetScissor(cb, 0, 1, &rect);
+}
+JNIEXPORT void JNICALL JNI_METHOD(drawSky)(JNIEnv* env, jobject, jlong renderer, jlong command, jint frameSlot) {
+    try {
+        auto& r = *from<Renderer*>(renderer);
+        require(frameSlot >= 0, "Invalid sky frame slot");
+        auto cb = from<VkCommandBuffer>(command);
+        auto set = r.frames.at(static_cast<size_t>(frameSlot))->set;
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.pipeline(0, 0, false, true));
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &set, 0, nullptr);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+    } catch (const std::exception& e) { report(env, e); }
 }
 JNIEXPORT void JNICALL JNI_METHOD(draw)(JNIEnv* env, jobject, jlong renderer, jlong command, jlong mesh,
     jint first, jint count, jint baseVertex, jint frameSlot, jlong texture, jfloatArray push, jint blend, jint cull, jboolean depthWrite) {

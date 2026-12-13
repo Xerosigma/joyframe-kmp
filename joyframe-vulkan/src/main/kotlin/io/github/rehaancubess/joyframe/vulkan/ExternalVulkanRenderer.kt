@@ -47,6 +47,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             val renderer = ExternalVulkanRenderer(NativeVulkan.create(
                 physicalDevice, device, renderPass, subpass, sampleCount, queue, queueFamilyIndex, frameSlots,
                 shader("joyframe_vulkan_flat.vert"), shader("joyframe_vulkan_flat.frag"),
+                shader("joyframe_vulkan_sky.vert"), shader("joyframe_vulkan_sky.frag"),
             ))
             try {
                 renderer.frameSlots = frameSlots
@@ -122,6 +123,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         frustum: PerspectiveFrustum? = null,
         x: Int = 0,
         y: Int = 0,
+        drawSky: Boolean = true,
     ) {
         checkOwner()
         require(commandBuffer != 0L && width > 0 && height > 0 && x >= 0 && y >= 0)
@@ -129,8 +131,10 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         check(assetKey == frame.assets.cacheKey) { "Call prepareAssets before recording" }
         val vp = GpuDrawMatrices.vulkanViewProjection(camera, width.toFloat() / height, frustum)
         val draws = collectDraws(frame, camera)
-        NativeVulkan.updateFrame(handle, frameSlot, frameUniforms(frame, camera, vp))
+        NativeVulkan.updateFrame(handle, frameSlot, frameUniforms(frame, camera, vp,
+            width.toFloat() / height, frustum))
         NativeVulkan.viewport(commandBuffer, x, y, width, height)
+        if (drawSky) NativeVulkan.drawSky(handle, commandBuffer, frameSlot)
         for (draw in draws) {
             val slice = slices.getValue(draw.meshId)
             NativeVulkan.draw(handle, commandBuffer, bank,
@@ -157,7 +161,8 @@ private object NativeVulkan {
     init { System.loadLibrary("joyframe_vulkan") }
     external fun create(physical: Long, device: Long, pass: Long, subpass: Int, samples: Int,
                         queue: Long, queueFamilyIndex: Int, frameSlots: Int,
-                        vertexShader: ByteArray, fragmentShader: ByteArray): Long
+                        vertexShader: ByteArray, fragmentShader: ByteArray,
+                        skyVertex: ByteArray, skyFragment: ByteArray): Long
     external fun upload(renderer: Long, vertices: FloatArray, indices: IntArray): Long
     external fun releaseMesh(renderer: Long, mesh: Long)
     external fun uploadTexture(renderer: Long, width: Int, height: Int, rgba: ByteArray): Long
@@ -165,6 +170,7 @@ private object NativeVulkan {
     external fun updateFrame(renderer: Long, slot: Int, uniforms: FloatArray)
     external fun prewarm(renderer: Long, blend: Int, cull: Int, depthWrite: Boolean)
     external fun viewport(command: Long, x: Int, y: Int, width: Int, height: Int)
+    external fun drawSky(renderer: Long, command: Long, frameSlot: Int)
     external fun draw(renderer: Long, command: Long, mesh: Long, first: Int, count: Int, baseVertex: Int, frameSlot: Int, texture: Long,
                       push: FloatArray, blend: Int, cull: Int, depthWrite: Boolean)
     external fun destroy(renderer: Long)

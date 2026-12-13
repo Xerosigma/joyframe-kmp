@@ -60,11 +60,26 @@ class VulkanScenePlanTest {
         assertEquals("tex", draw.textureId)
         assertEquals(DRAW_FLOATS, draw.push.size)
         assertEquals(-2f, draw.push[14], 0f)
-        assertEquals(0.2f, draw.push[20], 0f)
-        assertEquals(0.4f, draw.push[23], 0f)
+        assertEquals(0.2f + 0.4f * 0.9f, draw.push[20], 0.0001f)
+        assertEquals(0f, draw.push[23], 0f)
+        assertEquals(1f, draw.push[27], 0f)
         assertEquals(0.3f, draw.push[24], 0f)
         assertEquals(0.7f, draw.push[25], 0f)
         assertEquals(1f, packMeshes(data).vertices[VERTEX_FLOATS + 6], 0f)
+    }
+
+    @Test fun waterUniformsMatchSharedWavePackAndAsymmetricSky() {
+        val f = io.github.rehaancubess.joyframe.render.PerspectiveFrustum(-0.8f, 1.2f, -0.5f, 1.1f, 0.1f, 100f)
+        val frame = GpuSceneFrame(assets, camera, SceneEnvironment(), emptyList(), emptyList(), 0, 13f)
+        val uniforms = frameUniforms(frame, camera, GpuDrawMatrices.vulkanViewProjection(camera, 1f, f),
+            1f, f)
+        val expected = FloatArray(20).also { frame.water.packSwell(it, frame.renderTimeSeconds) }
+        assertArrayEquals(expected, uniforms.copyOfRange(84, 104), 0f)
+        assertArrayEquals(floatArrayOf(-0.8f, 1.2f, -0.5f, 1.1f), uniforms.copyOfRange(80, 84), 0f)
+        assertEquals(13f, uniforms[47], 0f)
+        assertEquals(frame.water.inverseMaximumAmplitude, uniforms[107], 0f)
+        assertEquals(frame.vortex.dishEnergy, uniforms[132], 0f)
+        assertEquals(0f, uniforms[66], 0f)
     }
 
     @Test fun fadingOpaqueUsesAlphaWithoutDepthWrites() {

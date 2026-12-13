@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+Environment checkpoint: source port of GL scene water/vortex/foam and sky shaders, expanded shared uniform layout, new environment tests. No new execution evidence yet; prior evidence below is for earlier revisions only.
+
 Textured/lighting checkpoint `653e4e758f7a83c0c6e0d260dd701d0243a31571`: verified the exact current VulkanScenePlan.kt Git blob `e9335acdd5507ebe6ae72d3b98a550670ed8d721` and the five unchanged shared scene/matrix source blobs. Kotlin/JVM 1.9.0 isolated smoke harness (unused water types stubbed) passed 8 cases: symmetric projection, asymmetric projection, parent/local composition, packed mesh offsets, material variants, draw sorting/overrides, frame uniform layout, and texture/material attributes. The Android-facing renderer, native C++ and GLSL have not been built or executed; these are not Gradle/JUnit or GPU tests. The prior six-case result is preserved below.
 
 Source checkpoint: no Android SDK/NDK, Gradle or Vulkan shader compiler available in the development sandbox. Default builds do not include the new module.

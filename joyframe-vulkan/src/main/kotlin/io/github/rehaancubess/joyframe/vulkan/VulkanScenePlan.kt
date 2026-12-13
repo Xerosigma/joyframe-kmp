@@ -3,10 +3,13 @@ package io.github.rehaancubess.joyframe.vulkan
 
 import io.github.rehaancubess.joyframe.render.gpu.*
 import io.github.rehaancubess.joyframe.render.math.Vec3
+import io.github.rehaancubess.joyframe.render.PerspectiveFrustum
+import io.github.rehaancubess.joyframe.render.water.WaterConfig
+import kotlin.math.tan
 
 internal const val VERTEX_FLOATS = 8
-internal const val DRAW_FLOATS = 28
-internal const val FRAME_FLOATS = 48
+internal const val DRAW_FLOATS = 32
+internal const val FRAME_FLOATS = 156
 
 internal data class MeshSlice(val baseVertex: Int, val firstIndex: Int)
 internal data class PackedMeshes(val vertices: FloatArray, val indices: IntArray, val slices: Map<String, MeshSlice>)
@@ -47,7 +50,7 @@ internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes {
 internal data class MaterialVariant(val blend: Int, val cull: Int, val depthWrite: Boolean)
 
 internal fun materialVariant(material: GpuMaterial, opacity: Float): MaterialVariant {
-    val fading = opacity < 0.995f && material.blendMode == GpuBlendMode.Opaque
+    val fading = material.baseColor.alpha * opacity < 0.995f && material.blendMode == GpuBlendMode.Opaque
     val blend = if (fading) 1 else when (material.blendMode) {
         GpuBlendMode.Opaque -> 0
         GpuBlendMode.Alpha -> 1
@@ -65,6 +68,7 @@ internal data class FlatDraw(
     val meshId: String, val first: Int, val count: Int, val push: FloatArray,
     val blend: Int, val cull: Int, val depthWrite: Boolean, val distance: Float,
     val textureId: String?,
+    val castsShadow: Boolean,
 )
 
 internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDraw> {
@@ -91,19 +95,26 @@ internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDra
                     "Textured material override requires mesh UVs"
                 }
                 val push = modelMatrix.copyOf(DRAW_FLOATS)
-                push[16] = color.red
-                push[17] = color.green
-                push[18] = color.blue
-                push[19] = color.alpha * opacity
-                push[20] = material.emissive.red * material.emissiveStrength
-                push[21] = material.emissive.green * material.emissiveStrength
-                push[22] = material.emissive.blue * material.emissiveStrength
-                push[23] = flash
+                push[16] = color.red + (1f - color.red) * flash
+                push[17] = color.green + (1f - color.green) * flash
+                push[18] = color.blue + (1f - color.blue) * flash
+                push[19] = (color.alpha * opacity).coerceIn(0f, 1f)
+                val glow = if (material.albedo != null) flash * 0.9f else 0f
+                push[20] = material.emissive.red * material.emissiveStrength + glow
+                push[21] = material.emissive.green * material.emissiveStrength + glow
+                push[22] = material.emissive.blue * material.emissiveStrength + glow
+                push[23] = if (material.isBubble) 1f else 0f
                 push[24] = material.roughness.coerceIn(0.05f, 1f)
                 push[25] = material.metallic.coerceIn(0f, 1f)
-                push[26] = if (material.isBubble) 1f else 0f
+                push[26] = if (material.emissiveStrength > 0.001f) 0f else 1f
+                push[27] = if (material.albedo != null) 1f else 0f
+                push[28] = material.waterShade
+                push[29] = if (material.isVortex) 1f else 0f
+                push[30] = if (material.isFoam) 1f else 0f
+                push[31] = instance.foamAge.coerceIn(0f, 1f)
                 val item = FlatDraw(part.meshId, primitive.firstIndex, primitive.indexCount, push,
-                    variant.blend, variant.cull, variant.depthWrite, distance, material.albedo)
+                    variant.blend, variant.cull, variant.depthWrite, distance, material.albedo,
+                    instance.kind != InstanceKind.Effect && variant.blend == 0 && material.waterShade <= 0f)
                 if (variant.blend == 0) opaque.add(item) else transparent.add(item)
             }
         }
@@ -113,8 +124,12 @@ internal fun collectDraws(frame: GpuSceneFrame, camera: GpuCamera): List<FlatDra
 }
 
 
-/** std140 layout: mat4 + eight vec4s. Each eye has its own immutable-in-flight slot. */
-internal fun frameUniforms(frame: GpuSceneFrame, camera: GpuCamera, vp: FloatArray): FloatArray {
+/** std140 layout shared by scene, sky and shadow stages; per-eye immutable-in-flight slot. */
+internal fun frameUniforms(
+    frame: GpuSceneFrame, camera: GpuCamera, vp: FloatArray,
+    aspect: Float = 1f, frustum: PerspectiveFrustum? = null,
+    lightVp: FloatArray? = null, shadowSize: Int = 1024,
+): FloatArray {
     require(vp.size == 16)
     val out = vp.copyOf(FRAME_FLOATS)
     fun vector(offset: Int, v: Vec3, w: Float = 0f) {
@@ -135,5 +150,47 @@ internal fun frameUniforms(frame: GpuSceneFrame, camera: GpuCamera, vp: FloatArr
     color(40, environment.fogColor)
     out[44] = environment.fogStart
     out[45] = environment.fogEnd
+    out[46] = 0.88f
+    out[47] = frame.renderTimeSeconds
+    if (lightVp != null) {
+        require(lightVp.size == 16 && shadowSize > 0)
+        lightVp.copyInto(out, 48)
+        out[64] = 1f / shadowSize
+        out[65] = 0.001f
+        out[66] = 0.72f
+    }
+    out[67] = 0.75f
+
+    // Derive sky basis from the very same view matrix as scene geometry.
+    val basis = GpuDrawMatrices.viewBasis(camera)
+    vector(68, Vec3(-basis[2], -basis[6], -basis[10]))
+    vector(72, Vec3(basis[0], basis[4], basis[8]))
+    vector(76, Vec3(basis[1], basis[5], basis[9]), frame.renderTimeSeconds)
+    val half = tan(camera.verticalFovDegrees * kotlin.math.PI.toFloat() / 360f)
+    val horizontal = half * aspect
+    fun values(offset: Int, a: Float, b: Float, c: Float, d: Float) {
+        out[offset] = a; out[offset + 1] = b; out[offset + 2] = c; out[offset + 3] = d
+    }
+    values(80, frustum?.leftTan ?: -horizontal, frustum?.rightTan ?: horizontal,
+        frustum?.bottomTan ?: -half, frustum?.topTan ?: half)
+
+    val water = frame.water
+    check(WaterConfig.SWELL_TRAINS == 5 && WaterConfig.FLOATS_PER_TRAIN == 4)
+    water.packSwell(out, frame.renderTimeSeconds, 84)
+    color(104, water.shallowColor); out[107] = water.inverseMaximumAmplitude
+    color(108, water.deepColor); out[111] = water.depthTint
+    values(112, water.fresnelStrength, water.fresnelHardness, water.specularStrength, water.specularSharpness)
+    values(116, water.rippleStrength, water.rippleScale, water.rippleSpeed * water.animationSpeed, water.quality.shaderLevel)
+    values(120, water.resolvedDetailFadeStart, water.resolvedDetailFadeEnd, water.causticScale, water.causticSpeed * water.animationSpeed)
+    values(124, water.foamCrestStart, water.foamCrestEnd, water.foamIntensity, water.causticIntensity)
+    values(128, water.shoreFoamEdge, water.shoreFoamSurge, water.chopPatchScale, water.shallowCalm)
+    val vortex = frame.vortex
+    val surge = frame.vortexSurge
+    values(132, vortex.dishEnergy, vortex.dishDepth, vortex.boatInteraction, vortex.throatFraction)
+    values(136, vortex.rotationSpeed, vortex.inflowSpeed, vortex.armCount, vortex.spiralTightness)
+    values(140, vortex.distortionStrength, vortex.turbulence, vortex.foamAmount, vortex.foamSpeed)
+    values(144, vortex.foamBreakup, vortex.centerDarkness, vortex.rippleStrength, vortex.highlightIntensity)
+    values(148, surge.hullX, surge.hullZ, surge.hullSuction, 1f / vortex.boatReach.coerceAtLeast(1f))
+    values(152, surge.deathX, surge.deathZ, surge.deathEnvelope, vortex.deathIntensity)
     return out
 }

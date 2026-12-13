@@ -33,6 +33,9 @@ object GpuDrawMatrices {
         return multiply(projection, view)
     }
 
+    fun viewBasis(camera: GpuCamera): FloatArray =
+        FloatArray(16).also { Mat.lookAt(camera.eye, camera.target, camera.up, it) }
+
     fun model(instance: Transform3D, local: Transform3D): FloatArray {
         val a = FloatArray(16)
         val b = FloatArray(16)
