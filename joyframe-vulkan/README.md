@@ -23,6 +23,10 @@ Implemented in source: packed indexed vertex/normal/UV banks, model transforms a
 
 Apache-2.0; original [LICENSE](../LICENSE) and [NOTICE](../NOTICE) retained. The shader port adapts Joyframe's existing `GlShaders.kt` from baseline `e7775e8e85f67b81efdbad70b95494cd70d6917a`; generated stereo variants retain attribution. The AAR is configured to include exact license/notice copies in `assets/joyframe-vulkan/licenses/`. See [dependencies and attribution](../docs/dependencies.md) for distribution obligations. No third-party runtime license is changed by this fork.
 
+## Runtime regression gate
+
+The Vulkan CI job also builds a Linux host harness against the exact production native JNI source, uses the packaged SPIR-V on Mesa lavapipe, enables Khronos core and synchronization validation, and reads pixels from mono and two-layer multiview renders across repeated slot reuse. This is a software Vulkan execution check, not a Quest benchmark. See `src/test/native/vulkan_smoke.cpp`. Execution evidence is tracked in verification.md.
+
 ## Remaining validation and scope
 
 Joyframe: actual GPU render/readback, validation layers, GLES image comparisons, multiview/texture/shadow verification, default-backend regression. Descention: OpenXR device/session and swapchain adapter, renderer selection/fallback, foveation and headset profiling. No performance claims or automatic default switch. No Maven release or merge.

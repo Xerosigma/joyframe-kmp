@@ -2,6 +2,8 @@
 
 ## Experimental Android Vulkan (unreleased, opt-in)
 
+Added a Linux software-Vulkan execution gate using the production JNI C++ source, actual SPIR-V from the Android AAR, Khronos core/synchronization validation and pixel readback. Covers both mono and two-layer multiview, batched textured/mipmapped geometry, opaque instancing, depth/alpha compositing, sky and shadow pass recording, and reuse of the same retired frame slot. This is not Quest hardware validation; the new gate has not yet completed.
+
 Native review checkpoint: matched the GL alpha-channel blend equation, checked physical graphics-queue/sample-count/multiview capabilities and documented UNORM color encoding and host obligations. These changes require fresh CI and execution evidence. Earlier source/build verification is not GPU runtime evidence.
 
 Xerosigma fork verification additions. Latest completed implementation verification: `803d38682dd4ba1bd98672a2e0cb085094cbe193` (2026-12-12 America/Chicago). Both [push CI](https://github.com/Xerosigma/joyframe-kmp/actions/runs/49063989892) and [PR CI](https://github.com/Xerosigma/joyframe-kmp/actions/runs/49063995488) passed on Ubuntu/JDK 17, Android SDK 36, NDK 28.2.13676358 and CMake 3.22.1: generated shader consistency, `:joyframe-vulkan:assembleDebug`, `:joyframe-vulkan:testDebugUnitTest`, all nine SPIR-V shader magic checks and both ABI ELF magic checks, and AAR upload. Standard Verify toolkit runs 49063989904 and 49063995413 were canceled, so cross-platform regression is still outstanding. No runtime Vulkan execution, visual parity, validation-layer or headset profiling evidence. These results apply to the implementation SHA above, not the subsequent license/documentation checkpoints.
