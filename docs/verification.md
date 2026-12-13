@@ -1,10 +1,15 @@
 # Verification
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+
+> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
+
 ## Experimental Android Vulkan (unreleased, opt-in)
 
-API compatibility follow-up: Android's Vulkan 1.1 physical-device query exports were introduced at API 28, so resolve them dynamically only for the opt-in stereo path rather than creating a hard loader dependency in the API 26 mono module. Source: https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android13-qpr3-s4-release/vulkan/libvulkan/libvulkan.map.txt. Fresh CI required.
+API compatibility follow-up: Android's Vulkan 1.1 physical-device query exports were introduced at API 28, so resolve them dynamically only for the opt-in stereo path rather than creating a hard loader dependency in the API 26 mono module. Source: https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android13-qpr3-s4-release/vulkan/libvulkan/libvulkan.map.txt. At the pre-reconciliation head `2996d9ab1899fe7c01e4c0f365bc61356307f059`, [PR CI](https://github.com/Xerosigma/joyframe-kmp/actions/runs/49069417360) passed Android compilation, shader packaging, unit tests and the mono/stereo software Vulkan execution gate. The merged branch requires fresh CI.
 
-Added a Linux software-Vulkan execution gate using the production JNI C++ source, actual SPIR-V from the Android AAR, Khronos core/synchronization validation and pixel readback. Covers both mono and two-layer multiview, batched textured/mipmapped geometry, opaque instancing, depth/alpha compositing, sky and shadow pass recording, and reuse of the same retired frame slot. This is not Quest hardware validation; the new gate has not yet completed.
+Added a Linux software-Vulkan execution gate using the production JNI C++ source, actual SPIR-V from the Android AAR, Khronos core/synchronization validation and pixel readback. Covers both mono and two-layer multiview, batched textured/mipmapped geometry, opaque instancing, depth/alpha compositing, sky and shadow pass recording, and reuse of the same retired frame slot. The gate passed at the pre-reconciliation head identified above. This is not Quest hardware validation.
 
 Native review checkpoint: matched the GL alpha-channel blend equation, checked physical graphics-queue/sample-count/multiview capabilities and documented UNORM color encoding and host obligations. These changes require fresh CI and execution evidence. Earlier source/build verification is not GPU runtime evidence.
 
@@ -38,6 +43,7 @@ Source checkpoint: no Android SDK/NDK, Gradle or Vulkan shader compiler availabl
 - At implementation head `a9efe4c1a778f67733be2295733a7c0d25326c99`, reconstructed and verified Git blob hashes for the exact committed GpuDrawMatrices, VulkanScenePlan, GpuScene, Mat, Vec3 and PerspectiveFrustum source files. Compiled these with Kotlin/JVM 1.9.0 and placeholder water-only types (unused by the Vulkan planner) plus an isolated smoke harness: `kotlinc *.kt -include-runtime -d smoke.jar && java -jar smoke.jar`.
 - PASS: symmetric depth/Y mapping, asymmetric eye-frustum edges/depth, parent/local transforms, packed mesh offsets/local indices, faded material variants, and opaque/transparent ordering with material overrides and visibility. These are six equivalent smoke cases, not a run of the Gradle/JUnit suites.
 - Native C++/JNI build, shader packaging, validation-layer render/readback, default-platform regression builds and Quest device verification are pending. See `joyframe-vulkan/README.md` for host obligations and feature gaps.
+
 
 ## Unreleased — Android 4x MSAA
 
@@ -183,3 +189,10 @@ outcomes here. Do not substitute the original private app's results.
 ### External GL renderer (unreleased)
 
 Projection regression tests and an opt-in desktop GL smoke test (two caller-owned targets, near clipping, camera override, sky and lifecycle) are included. Run the latter with JOYFRAME_EXTERNAL_GL_TEST=1 on a compatible desktop GL host; ordinary runs do not exercise the GPU fixture. Full Gradle compile/test, actual GPU execution, Android and headset validation remain pending. No device results are claimed.
+
+### Configurable procedural sky (unreleased)
+
+Common configuration tests and an opt-in desktop pixel test cover defaults,
+independent overrides, sun direction/strength/color, cloud coverage/speed and
+reset. Run the pixel test with `JOYFRAME_SKY_RENDER_TEST=1` on macOS. Full Gradle
+compilation and GPU verification remain pending for the amended change.

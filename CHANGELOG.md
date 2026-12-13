@@ -1,9 +1,16 @@
 # Changelog
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+
+> Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
+
 ## Unreleased
 
 - Xerosigma fork: experimental, opt-in Android Vulkan external renderer (`joyframe-vulkan`), including textured lighting, sky/water/vortex/foam, directional shadows, staged geometry and textures, mipmaps, instancing, batched submission, stereo multiview and conservative frustum culling. Existing renderer selection stays unchanged; host-owned graphics integration is required. Android build and packaging verified at the implementation checkpoint; GPU parity and performance not yet verified. See [Vulkan integration](joyframe-vulkan/README.md) and [verification](docs/verification.md).
 - Xerosigma fork: align Android compile SDK and sample target SDK with documented platform 36; add dedicated native/shader build and artifact checks, including license and notice packaging.
+
+- Optional `SceneEnvironment.sky` overrides procedural sky colors, sun direction/strength/color and cloud coverage/speed on GL and Metal. The default sky is unchanged.
 
 - Android/desktop `ExternalGlRenderer` draws into caller-owned GL framebuffers with optional camera overrides and asymmetric projection. Existing view APIs retain symmetric defaults.
 

@@ -11,3 +11,8 @@ by JetBrains, Kotlin, LWJGL or any other dependency author.
 
 The Gradle wrapper is distributed under Apache-2.0 by Gradle, Inc.
 Runtime dependencies retain their own licenses; see docs/dependencies.md.
+
+Xerosigma XR fix (2026)
+External GL render targets and asymmetric projection changes by Xerosigma and
+contributors. This is an unofficial modified distribution, not an upstream
+Joyframe release. Original copyright and attribution notices are retained.
