@@ -1,8 +1,13 @@
 # Changelog
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+
 > Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
 
 ## Unreleased
+
+- Optional `SceneEnvironment.sky` overrides procedural sky colors, sun direction/strength/color and cloud coverage/speed on GL and Metal. The default sky is unchanged.
 
 - Android/desktop `ExternalGlRenderer` draws into caller-owned GL framebuffers with optional camera overrides and asymmetric projection. Existing view APIs retain symmetric defaults.
 

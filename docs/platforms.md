@@ -1,5 +1,7 @@
 # Platform setup and current limits
 
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 > Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
 
 | Platform | Rendering | Controller | Audio |

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Xerosigma XR fix (2026): versioned fork build and license packaging workflow.
 name: Publish Xerosigma XR fix Maven archive
 
 on:

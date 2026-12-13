@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Xerosigma XR fix (2026): package original licensing and attribution with publications.
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.api.publish.maven.MavenPublication

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13).
 package io.github.rehaancubess.joyframe.render.gpu
 
 import io.github.rehaancubess.joyframe.render.math.Vec3
@@ -195,6 +196,7 @@ data class SceneEnvironment(
     val fogColor: PackedColor = PackedColor(0xffd9f3fc.toInt()),
     val fogStart: Float = 1_800f,
     val fogEnd: Float = 6_200f,
+    val sky: SkyConfig? = null,
 )
 
 data class GpuSceneAssets(
