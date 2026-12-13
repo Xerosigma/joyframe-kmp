@@ -34,7 +34,9 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
          * Handles must refer to the same live Vulkan device. The render pass/subpass must
          * have one color and one depth attachment with the specified sample count.
          * Positive-height viewport, forward Z, depth clear 1.0.
-         * For multiview=true the host must enable the Vulkan multiview device feature
+         * For color parity with the existing GL shaders use a UNORM color attachment;
+         * the shaders output display-referred RGB, not linear RGB for automatic sRGB encoding.
+         * For multiview=true the host must create a Vulkan 1.1+ instance/device and enable the multiview device feature
          * and supply a compatible render pass with view mask 0b11 (left layer 0/right 1).
          * Array image views need at least two layers; framebuffer layers must be 1.
          * For multiview=false the host must use a non-multiview pass.

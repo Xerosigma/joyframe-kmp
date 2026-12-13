@@ -99,6 +99,7 @@ struct Renderer {
     VkFormat shadowFormat = VK_FORMAT_UNDEFINED;
     uint32_t shadowSize;
     uint32_t viewCount;
+    uint32_t maxInstanceIndex = UINT32_MAX;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkQueue queue;
     uint32_t queueFamily, slotCount;
@@ -152,6 +153,35 @@ struct Renderer {
         return out;
     }
     void init(JNIEnv* env, jbyteArray vs, jbyteArray fs, jbyteArray sv, jbyteArray sf, jbyteArray shv, jbyteArray shf) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        require((properties.limits.framebufferColorSampleCounts & samples) != 0 &&
+            (properties.limits.framebufferDepthSampleCounts & samples) != 0,
+            "Requested framebuffer sample count is unsupported");
+        uint32_t families = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);
+        require(queueFamily < families, "Invalid graphics queue family index");
+        std::vector<VkQueueFamilyProperties> familyProperties(families);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, familyProperties.data());
+        require((familyProperties[queueFamily].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0,
+            "Vulkan renderer requires a graphics queue family");
+        if (viewCount == 2) {
+            require(properties.apiVersion >= VK_API_VERSION_1_1,
+                "Stereo multiview requires Vulkan 1.1 or newer");
+            // Logical device enablement and compatible render-pass masks are host responsibilities.
+            // Querying physical features here catches unsupported devices before pipeline creation.
+            VkPhysicalDeviceMultiviewFeatures mv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES};
+            VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            features.pNext = &mv;
+            vkGetPhysicalDeviceFeatures2(physical, &features);
+            require(mv.multiview, "Physical device does not support multiview");
+            VkPhysicalDeviceMultiviewProperties mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &mp;
+            vkGetPhysicalDeviceProperties2(physical, &p2);
+            require(mp.maxMultiviewViewCount >= 2, "Physical device supports fewer than two views");
+            maxInstanceIndex = mp.maxMultiviewInstanceIndex;
+        }
         vert = shader(env, vs);
         frag = shader(env, fs);
         skyVert = shader(env, sv);
@@ -568,7 +598,8 @@ struct Renderer {
         ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         ba.dstColorBlendFactor = blend == 2 ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         ba.colorBlendOp = VK_BLEND_OP_ADD;
-        ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        // Match the existing GL blendFuncSeparate alpha equation, not premultiplied alpha.
+        ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         ba.dstAlphaBlendFactor = blend == 2 ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         ba.alphaBlendOp = VK_BLEND_OP_ADD;
         VkPipelineColorBlendStateCreateInfo bs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -795,6 +826,8 @@ JNIEXPORT void JNICALL JNI_METHOD(drawBatches)(JNIEnv* env, jobject, jlong rende
                 uint32_t(base) < m.vertexCount && start >= 0 && instances > 0 &&
                 uint64_t(start) + uint64_t(instances) <= slot.instanceCount &&
                 variant >= 0 && variant <= 5, "Invalid batch range or variant");
+            require(depthOnly || uint64_t(start) + uint64_t(instances) - 1 <= r.maxInstanceIndex,
+                "Instance range exceeds device multiview limit");
             auto pipe = r.pipeline(blend, variant / 2, (variant & 1) != 0, false, depthOnly);
             if (pipe != lastPipeline) {
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
