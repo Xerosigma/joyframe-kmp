@@ -21,3 +21,8 @@ Xerosigma asset reuse (2026)
 GL and Metal asset banks keep the GPU copies of unchanged meshes and textures when the
 cache key changes, by Xerosigma and contributors. Unofficial modified distribution;
 original copyright and attribution notices are retained.
+
+Xerosigma Vulkan surface view (2026)
+An Android Surface host and VulkanSceneView for the experimental Vulkan renderer, by
+Xerosigma and contributors. Unofficial modified distribution; original copyright and
+attribution notices are retained.
