@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Xerosigma XR fix (2026): versioned fork build and license packaging workflow.
 # Modified for SDK 36 alignment and optional Vulkan release packaging (2026-12-13).
+# Modified for xr.4 (asset reuse, Vulkan phone view and sky) and build-only manual runs from any branch (2026-12-26).
 name: Publish Xerosigma XR fix Maven archive
 
 on:
   push:
     branches: [feature/joyframe-xr3-release]
-    tags: [v0.1.0-alpha04-xr.3]
+    tags: [v0.1.0-alpha04-xr.4]
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified archive from main (xr.3)
+        description: Publish the verified archive as a prerelease (main only; other branches build the archive only) (xr.4)
         type: boolean
         default: false
 
@@ -22,12 +23,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XR_VERSION: 0.1.0-alpha04-xr.3
+  XR_VERSION: 0.1.0-alpha04-xr.4
   XR_SOURCE: ${{ github.sha }}
 
 jobs:
   vulkan:
-    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/joyframe-xr3-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.3')
+    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/joyframe-xr3-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.4')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -145,7 +146,7 @@ jobs:
 
   build:
     needs: vulkan
-    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.ref == 'refs/heads/feature/joyframe-xr3-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.3')
+    if: github.repository == 'Xerosigma/joyframe-kmp' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/joyframe-xr3-release' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0-alpha04-xr.4')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -224,7 +225,7 @@ jobs:
     needs: build
     if: >-
       github.repository == 'Xerosigma/joyframe-kmp' &&
-      ((github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0-alpha04-xr.3') ||
+      ((github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0-alpha04-xr.4') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish == true &&
         github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest

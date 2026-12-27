@@ -8,6 +8,7 @@
 
 ## Unreleased
 
+- Xerosigma fork: the XR release workflow builds `0.1.0-alpha04-xr.4`; a manual run on any branch builds the Maven archive as a workflow artifact, and only a manual run on main (or the xr.4 tag) publishes a prerelease.
 - Xerosigma fork: the experimental Vulkan renderer plans each frame with reused draw, batch and instance-record objects and arrays instead of allocating them per draw, so a busy scene leaves almost no garbage. Opaque batches within a run are ordered by mesh, primitive, pipeline and texture rather than first appearance.
 - Xerosigma fork: the experimental Vulkan renderer draws the configurable `SceneEnvironment.sky`, as GL and Metal do. The frame record grows from 156 to 180 floats.
 - Xerosigma fork: `VulkanSceneView` in `joyframe-vulkan` draws an ordinary Android view with the experimental Vulkan renderer: its own instance, device, FIFO swapchain, render pass and two frames in flight, on a render thread of its own. Mono only, no split panes. It reports failure on the main thread so a host can fall back to GL. Not yet compiled or run on a device.
