@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: the frame record carries the configurable sky (2026-12-26).
 package io.github.rehaancubess.joyframe.vulkan
 
 import io.github.rehaancubess.joyframe.render.gpu.*
@@ -9,7 +10,7 @@ import kotlin.math.tan
 
 internal const val VERTEX_FLOATS = 8
 internal const val DRAW_FLOATS = 32
-internal const val FRAME_FLOATS = 156
+internal const val FRAME_FLOATS = 180
 
 internal data class MeshSlice(val baseVertex: Int, val firstIndex: Int)
 internal data class PackedMeshes(val vertices: FloatArray, val indices: IntArray, val slices: Map<String, MeshSlice>)
@@ -202,8 +203,21 @@ internal fun frameUniforms(
     values(144, vortex.foamBreakup, vortex.centerDarkness, vortex.rippleStrength, vortex.highlightIntensity)
     values(148, surge.hullX, surge.hullZ, surge.hullSuction, 1f / vortex.boatReach.coerceAtLeast(1f))
     values(152, surge.deathX, surge.deathZ, surge.deathEnvelope, vortex.deathIntensity)
+    // The configurable sky, as GL and Metal draw it; defaults match their built-in sky.
+    val sky = frame.environment.sky
+    color(156, sky?.zenithColor ?: SKY_ZENITH)
+    color(160, sky?.horizonColor ?: SKY_HORIZON)
+    color(164, sky?.cloudColor ?: SKY_CLOUD)
+    vector(168, sky?.sunDirection?.normalized() ?: Vec3.ZERO, sky?.sunStrength ?: 1f)
+    val sunColor = sky?.sunColor
+    if (sunColor != null) { color(172, sunColor); out[175] = 1f }
+    values(176, sky?.cloudCoverage ?: 0.5f, sky?.cloudSpeed ?: 1f, 0f, 0f)
     return out
 }
+
+private val SKY_ZENITH = PackedColor(0xff4bb8f8.toInt())
+private val SKY_HORIZON = PackedColor(0xffeaf8ff.toInt())
+private val SKY_CLOUD = PackedColor(0xfffdfeff.toInt())
 
 internal const val BATCH_INTS = 7
 internal data class DrawBatch(

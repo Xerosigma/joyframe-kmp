@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import io.github.rehaancubess.joyframe.render.GameViewOptions
 import io.github.rehaancubess.joyframe.render.gpu.GpuSceneFrame
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -27,6 +28,9 @@ class VulkanSceneView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
     var onFirstFrame: (() -> Unit)? = null
     /** Main thread, once, when Vulkan cannot be used. */
     var onFailure: ((Throwable) -> Unit)? = null
+    /** Buffer size, as for the GL view: the compositor scales the buffer up, touch stays at full size. */
+    var options = GameViewOptions.Default
+        set(value) { if (field != value) { field = value; applySize() } }
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = ReentrantLock()
@@ -40,6 +44,17 @@ class VulkanSceneView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
     private var thread: Thread? = null
 
     init { holder.addCallback(this) }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        applySize()
+    }
+
+    private fun applySize() {
+        if (width <= 0 || height <= 0) return
+        val (w, h) = options.renderSize(width, height)
+        holder.setFixedSize(w, h)
+    }
 
     fun publish(next: GpuSceneFrame) = lock.withLock {
         frame = next

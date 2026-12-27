@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: the frame record carries the configurable sky (2026-12-26).
 #include <jni.h>
 #include <vulkan/vulkan.h>
 #ifdef __ANDROID__
@@ -53,7 +54,7 @@ struct Mesh {
     uint32_t count = 0, vertexCount = 0;
     explicit Mesh(VkDevice d) : vertex(d), index(d) {}
 };
-constexpr uint32_t VERTEX_FLOATS = 8, DRAW_FLOATS = 32, FRAME_FLOATS = 156;
+constexpr uint32_t VERTEX_FLOATS = 8, DRAW_FLOATS = 32, FRAME_FLOATS = 180;
 struct Texture {
     VkDevice device;
     VkImage image = VK_NULL_HANDLE;

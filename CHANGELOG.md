@@ -8,6 +8,7 @@
 
 ## Unreleased
 
+- Xerosigma fork: the experimental Vulkan renderer draws the configurable `SceneEnvironment.sky`, as GL and Metal do. The frame record grows from 156 to 180 floats.
 - Xerosigma fork: `VulkanSceneView` in `joyframe-vulkan` draws an ordinary Android view with the experimental Vulkan renderer: its own instance, device, FIFO swapchain, render pass and two frames in flight, on a render thread of its own. Mono only, no split panes. It reports failure on the main thread so a host can fall back to GL. Not yet compiled or run on a device.
 - Xerosigma fork: a new `GpuSceneAssets` key no longer re-uploads the whole bank on GL and Metal. Meshes and textures held as the same object under the same id as in the previous bank keep their GPU copies; only new or replaced ones upload, and only dropped ones are freed. The Vulkan renderer still re-uploads the whole bank. Not yet compiled or run on hardware; see [verification](docs/verification.md).
 - Xerosigma fork: experimental, opt-in Android Vulkan external renderer (`joyframe-vulkan`), including textured lighting, sky/water/vortex/foam, directional shadows, staged geometry and textures, mipmaps, instancing, batched submission, stereo multiview and conservative frustum culling. Existing renderer selection stays unchanged; host-owned graphics integration is required. Android build and packaging verified at the implementation checkpoint; GPU parity and performance not yet verified. See [Vulkan integration](joyframe-vulkan/README.md) and [verification](docs/verification.md).
