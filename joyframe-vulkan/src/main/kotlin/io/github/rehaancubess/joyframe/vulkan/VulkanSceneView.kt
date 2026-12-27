@@ -32,6 +32,13 @@ class VulkanSceneView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
     var options = GameViewOptions.Default
         set(value) { if (field != value) { field = value; applySize() } }
 
+    /** Draw calls in the last frame's colour pass, after instancing. */
+    @Volatile var lastDraws = 0
+        private set
+    /** Draw calls in the last frame's shadow pass. */
+    @Volatile var lastShadowDraws = 0
+        private set
+
     private val main = Handler(Looper.getMainLooper())
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -128,6 +135,8 @@ class VulkanSceneView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
                 val width = begun[2].toInt()
                 val height = begun[3].toInt()
                 val view = renderer.prepareView(current, command, width, height, begun[1].toInt())
+                lastDraws = view.batches.color.size
+                lastShadowDraws = view.batches.shadow.size
                 val clear = current.environment.clearColor
                 NativeVulkanSurface.beginPass(host, clear.red, clear.green, clear.blue)
                 renderer.renderPrepared(view, command)

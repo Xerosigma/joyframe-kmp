@@ -14,7 +14,7 @@ Implemented in source: packed indexed vertex/normal/UV banks, model transforms a
 
 ## Phone view
 
-`VulkanSceneView` is an Android `SurfaceView` that owns its Vulkan instance, device, swapchain and render pass, and draws the newest frame given to `publish` on its own thread with two frames in flight (FIFO present, UNORM colour, one sample). Use `setActive` to pause it. The device lives as long as the surface, so assets upload again after the surface is recreated. If Vulkan cannot start or a frame fails, `onFailure` runs once on the main thread and the view stops; swap in the GL `GameView` then. Mono only. Unverified on devices.
+`VulkanSceneView` is an Android `SurfaceView` that owns its Vulkan instance, device, swapchain and render pass, and draws the newest frame given to `publish` on its own thread with two frames in flight (FIFO present, UNORM colour, one sample). Use `setActive` to pause it. `lastDraws` and `lastShadowDraws` give the draw calls of the last frame after instancing. The device lives as long as the surface, so assets upload again after the surface is recreated. If Vulkan cannot start or a frame fails, `onFailure` runs once on the main thread and the view stops; swap in the GL `GameView` then. Mono only. Unverified on devices.
 
 ## Integration sequence
 
