@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: reads the matrix from the front of a longer instance record (2026-12-26).
 package io.github.rehaancubess.joyframe.vulkan
 
 import io.github.rehaancubess.joyframe.render.gpu.Bounds3
@@ -30,14 +31,17 @@ internal class VulkanFrustum(viewProjection: FloatArray) {
         }
     }
 
+    /** [model] is a column-major matrix in its first 16 floats; a longer array (an instance record) is fine. */
     fun intersects(bounds: Bounds3, model: FloatArray): Boolean {
-        require(model.size == 16)
+        require(model.size >= 16)
+        var finite = true
+        for (i in 0 until 16) if (!model[i].isFinite()) { finite = false; break }
         val lo = bounds.minimum
         val hi = bounds.maximum
         if (!lo.x.isFinite() || !lo.y.isFinite() || !lo.z.isFinite() ||
             !hi.x.isFinite() || !hi.y.isFinite() || !hi.z.isFinite() ||
             lo.x > hi.x || lo.y > hi.y || lo.z > hi.z ||
-            model.any { !it.isFinite() }) return true
+            !finite) return true
         val cx = (lo.x.toDouble() + hi.x) * 0.5
         val cy = (lo.y.toDouble() + hi.y) * 0.5
         val cz = (lo.z.toDouble() + hi.z) * 0.5

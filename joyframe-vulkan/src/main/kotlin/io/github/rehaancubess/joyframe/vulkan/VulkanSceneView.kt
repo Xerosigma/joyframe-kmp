@@ -135,8 +135,8 @@ class VulkanSceneView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
                 val width = begun[2].toInt()
                 val height = begun[3].toInt()
                 val view = renderer.prepareView(current, command, width, height, begun[1].toInt())
-                lastDraws = view.batches.color.size
-                lastShadowDraws = view.batches.shadow.size
+                lastDraws = view.colorDraws
+                lastShadowDraws = view.shadowDraws
                 val clear = current.environment.clearColor
                 NativeVulkanSurface.beginPass(host, clear.red, clear.green, clear.blue)
                 renderer.renderPrepared(view, command)

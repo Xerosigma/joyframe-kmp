@@ -638,6 +638,60 @@ struct Renderer {
     }
 };
 }
+namespace {
+void recordBatches(JNIEnv* env, jlong renderer, jlong command, jlong mesh, jint frameSlot,
+                   jintArray commands, jlongArray textures, jint firstBatch, jint batchCount, jboolean shadow) {
+        constexpr int STRIDE = 7;
+        auto& r = *from<Renderer*>(renderer);
+        require(frameSlot >= 0, "Invalid frame slot");
+        auto& slot = *r.frames.at(static_cast<size_t>(frameSlot));
+        auto& m = *r.meshes.at(mesh);
+        require(firstBatch >= 0 && batchCount >= 0, "Invalid batch range");
+        const jsize count = batchCount * STRIDE;
+        require(int64_t(firstBatch + batchCount) * STRIDE <= env->GetArrayLength(commands) &&
+            firstBatch + batchCount <= env->GetArrayLength(textures), "Invalid batch arrays");
+        std::vector<jint> cmds(count);
+        std::vector<jlong> tex(batchCount);
+        if (!count) return;
+        env->GetIntArrayRegion(commands, firstBatch * STRIDE, count, cmds.data());
+        if (!env->ExceptionCheck()) env->GetLongArrayRegion(textures, firstBatch, batchCount, tex.data());
+        require(!env->ExceptionCheck() && slot.instances != nullptr, "Batch data read failed");
+        const bool depthOnly = shadow == JNI_TRUE;
+        auto cb = from<VkCommandBuffer>(command);
+        VkBuffer buffers[] = {m.vertex.buffer, slot.instances->buffer};
+        const VkDeviceSize offsets[] = {0, 0};
+        vkCmdBindVertexBuffers(cb, 0, 2, buffers, offsets);
+        vkCmdBindIndexBuffer(cb, m.index.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &slot.set, 0, nullptr);
+        VkPipeline lastPipeline = VK_NULL_HANDLE;
+        VkDescriptorSet lastTexture = VK_NULL_HANDLE;
+        for (int i = 0; i < count; i += STRIDE) {
+            const int first = cmds[i], indices = cmds[i+1], base = cmds[i+2];
+            const int start = cmds[i+3], instances = cmds[i+4], blend = cmds[i+5], variant = cmds[i+6];
+            require(first >= 0 && indices > 0 && indices % 3 == 0 &&
+                uint64_t(first) + uint64_t(indices) <= m.count && base >= 0 &&
+                uint32_t(base) < m.vertexCount && start >= 0 && instances > 0 &&
+                uint64_t(start) + uint64_t(instances) <= slot.instanceCount &&
+                variant >= 0 && variant <= 5, "Invalid batch range or variant");
+            require(depthOnly || uint64_t(start) + uint64_t(instances) - 1 <= r.maxInstanceIndex,
+                "Instance range exceeds device multiview limit");
+            auto pipe = r.pipeline(blend, variant / 2, (variant & 1) != 0, false, depthOnly);
+            if (pipe != lastPipeline) {
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+                lastPipeline = pipe;
+            }
+            if (!depthOnly) {
+                auto set = r.textures.at(tex[i / STRIDE])->set;
+                if (set != lastTexture) {
+                    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 1, 1, &set, 0, nullptr);
+                    lastTexture = set;
+                }
+            }
+            vkCmdDrawIndexed(cb, static_cast<uint32_t>(indices), static_cast<uint32_t>(instances),
+                static_cast<uint32_t>(first), base, static_cast<uint32_t>(start));
+        }
+}
+}
 #define JNI_METHOD(name) Java_io_github_rehaancubess_joyframe_vulkan_NativeVulkan_##name
 extern "C" {
 JNIEXPORT jlong JNICALL JNI_METHOD(create)(JNIEnv* env, jobject, jlong physical, jlong device,
@@ -766,6 +820,18 @@ JNIEXPORT void JNICALL JNI_METHOD(updateInstances)(JNIEnv* env, jobject, jlong r
         from<Renderer*>(renderer)->writeInstances(static_cast<uint32_t>(slot), data.data(), count / DRAW_FLOATS);
     } catch (const std::exception& e) { report(env, e); }
 }
+/** As updateInstances, for the first floatCount floats of a reused array. */
+JNIEXPORT void JNICALL JNI_METHOD(updateInstancesRange)(JNIEnv* env, jobject, jlong renderer, jint slot,
+    jfloatArray instances, jint floatCount) {
+    try {
+        require(slot >= 0 && floatCount >= 0 && floatCount % DRAW_FLOATS == 0 &&
+            floatCount <= env->GetArrayLength(instances), "Invalid instance data");
+        std::vector<float> data(static_cast<size_t>(floatCount));
+        if (floatCount) env->GetFloatArrayRegion(instances, 0, floatCount, data.data());
+        require(!env->ExceptionCheck(), "Instance data read failed");
+        from<Renderer*>(renderer)->writeInstances(static_cast<uint32_t>(slot), data.data(), floatCount / DRAW_FLOATS);
+    } catch (const std::exception& e) { report(env, e); }
+}
 JNIEXPORT void JNICALL JNI_METHOD(prewarm)(JNIEnv* env, jobject, jlong renderer, jint blend, jint cull, jboolean depthWrite) {
     try { from<Renderer*>(renderer)->pipeline(blend, cull, depthWrite == JNI_TRUE); }
     catch (const std::exception& e) { report(env, e); }
@@ -812,53 +878,15 @@ JNIEXPORT void JNICALL JNI_METHOD(drawSky)(JNIEnv* env, jobject, jlong renderer,
 JNIEXPORT void JNICALL JNI_METHOD(drawBatches)(JNIEnv* env, jobject, jlong renderer, jlong command, jlong mesh,
     jint frameSlot, jintArray commands, jlongArray textures, jboolean shadow) {
     try {
-        constexpr int STRIDE = 7;
-        auto& r = *from<Renderer*>(renderer);
-        require(frameSlot >= 0, "Invalid frame slot");
-        auto& slot = *r.frames.at(static_cast<size_t>(frameSlot));
-        auto& m = *r.meshes.at(mesh);
-        auto count = env->GetArrayLength(commands);
-        require(count % STRIDE == 0 && env->GetArrayLength(textures) == count / STRIDE, "Invalid batch arrays");
-        std::vector<jint> cmds(count);
-        std::vector<jlong> tex(count / STRIDE);
-        if (!count) return;
-        env->GetIntArrayRegion(commands, 0, count, cmds.data());
-        if (!env->ExceptionCheck()) env->GetLongArrayRegion(textures, 0, count / STRIDE, tex.data());
-        require(!env->ExceptionCheck() && slot.instances != nullptr, "Batch data read failed");
-        const bool depthOnly = shadow == JNI_TRUE;
-        auto cb = from<VkCommandBuffer>(command);
-        VkBuffer buffers[] = {m.vertex.buffer, slot.instances->buffer};
-        const VkDeviceSize offsets[] = {0, 0};
-        vkCmdBindVertexBuffers(cb, 0, 2, buffers, offsets);
-        vkCmdBindIndexBuffer(cb, m.index.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &slot.set, 0, nullptr);
-        VkPipeline lastPipeline = VK_NULL_HANDLE;
-        VkDescriptorSet lastTexture = VK_NULL_HANDLE;
-        for (int i = 0; i < count; i += STRIDE) {
-            const int first = cmds[i], indices = cmds[i+1], base = cmds[i+2];
-            const int start = cmds[i+3], instances = cmds[i+4], blend = cmds[i+5], variant = cmds[i+6];
-            require(first >= 0 && indices > 0 && indices % 3 == 0 &&
-                uint64_t(first) + uint64_t(indices) <= m.count && base >= 0 &&
-                uint32_t(base) < m.vertexCount && start >= 0 && instances > 0 &&
-                uint64_t(start) + uint64_t(instances) <= slot.instanceCount &&
-                variant >= 0 && variant <= 5, "Invalid batch range or variant");
-            require(depthOnly || uint64_t(start) + uint64_t(instances) - 1 <= r.maxInstanceIndex,
-                "Instance range exceeds device multiview limit");
-            auto pipe = r.pipeline(blend, variant / 2, (variant & 1) != 0, false, depthOnly);
-            if (pipe != lastPipeline) {
-                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-                lastPipeline = pipe;
-            }
-            if (!depthOnly) {
-                auto set = r.textures.at(tex[i / STRIDE])->set;
-                if (set != lastTexture) {
-                    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 1, 1, &set, 0, nullptr);
-                    lastTexture = set;
-                }
-            }
-            vkCmdDrawIndexed(cb, static_cast<uint32_t>(indices), static_cast<uint32_t>(instances),
-                static_cast<uint32_t>(first), base, static_cast<uint32_t>(start));
-        }
+        recordBatches(env, renderer, command, mesh, frameSlot, commands, textures, 0,
+            env->GetArrayLength(textures), shadow);
+    } catch (const std::exception& e) { report(env, e); }
+}
+/** As drawBatches, for batches [firstBatch, firstBatch + batchCount) of reused arrays. */
+JNIEXPORT void JNICALL JNI_METHOD(drawBatchRange)(JNIEnv* env, jobject, jlong renderer, jlong command, jlong mesh,
+    jint frameSlot, jintArray commands, jlongArray textures, jint firstBatch, jint batchCount, jboolean shadow) {
+    try {
+        recordBatches(env, renderer, command, mesh, frameSlot, commands, textures, firstBatch, batchCount, shadow);
     } catch (const std::exception& e) { report(env, e); }
 }
 JNIEXPORT void JNICALL JNI_METHOD(destroy)(JNIEnv*, jobject, jlong renderer) { delete from<Renderer*>(renderer); }
