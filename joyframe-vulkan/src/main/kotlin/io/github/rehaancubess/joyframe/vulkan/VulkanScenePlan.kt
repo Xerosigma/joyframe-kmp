@@ -12,15 +12,18 @@ internal const val VERTEX_FLOATS = 8
 internal const val DRAW_FLOATS = 32
 internal const val FRAME_FLOATS = 180
 
-internal data class MeshSlice(val baseVertex: Int, val firstIndex: Int)
+/** Where a mesh lives: its offsets in a packed vertex/index allocation, and which allocation ([bank]). */
+internal data class MeshSlice(val baseVertex: Int, val firstIndex: Int, val bank: Long = 0L)
 internal data class PackedMeshes(val vertices: FloatArray, val indices: IntArray, val slices: Map<String, MeshSlice>)
 
 /** One immutable vertex/index allocation pair per cache key, with mesh-local indices. */
-internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes {
+internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes = packMeshes(assets.meshes)
+
+internal fun packMeshes(meshes: Map<String, IndexedMesh>): PackedMeshes {
     val slices = LinkedHashMap<String, MeshSlice>()
     var vertexCount = 0
     var indexCount = 0
-    for ((id, mesh) in assets.meshes) {
+    for ((id, mesh) in meshes) {
         if (mesh.indices.isEmpty()) continue
         slices[id] = MeshSlice(vertexCount, indexCount)
         vertexCount = Math.addExact(vertexCount, mesh.positions.size)
@@ -29,7 +32,7 @@ internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes {
     val vertices = FloatArray(Math.multiplyExact(vertexCount, VERTEX_FLOATS))
     val indices = IntArray(indexCount)
     for ((id, slice) in slices) {
-        val mesh = assets.meshes.getValue(id)
+        val mesh = meshes.getValue(id)
         mesh.positions.forEachIndexed { i, position ->
             val offset = (slice.baseVertex + i) * VERTEX_FLOATS
             val normal = mesh.normals[i]

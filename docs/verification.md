@@ -199,7 +199,7 @@ compilation and GPU verification remain pending for the amended change.
 
 ### Asset reuse across cache keys (unreleased)
 
-GL and Metal keep a mesh's or texture's GPU copy when the next bank holds the same object under the same id. Written without compiling or running: no Gradle build, test or GPU result is claimed. Check on device that switching banks uploads only new parts and that nothing drawn from a kept mesh or texture is missing.
+GL, Metal and Vulkan keep a mesh's or texture's GPU copy when the next bank holds the same object under the same id. Written without compiling or running: no Gradle build, test or GPU result is claimed. Check on device that switching banks uploads only new parts and that nothing drawn from a kept mesh or texture is missing.
 
 ### Vulkan surface view (unreleased)
 

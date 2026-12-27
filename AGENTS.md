@@ -17,9 +17,9 @@ Working snippets for every feature are in `docs/quickstart.md`.
   `repeat(fixed.advance(step.deltaSeconds)) { ... }` with a `FixedTimestep`.
 - `GameView` / `SplitGameView` only display a `GpuSceneFrame`. Pausing the view never pauses gameplay.
 - Build `GpuSceneAssets` once (`remember`) with a stable `cacheKey`. Change the key only when meshes,
-  materials or textures change. On a new key, GL and Metal upload only meshes and textures that are not the
-  same object under the same id as in the last bank, so build a new bank by adding to the old one
-  (`base.copy(meshes = base.meshes + new)`); Vulkan still re-uploads everything.
+  materials or textures change. On a new key, GL, Metal and Vulkan upload only meshes and textures that are
+  not the same object under the same id as in the last bank, so build a new bank by adding to the old one
+  (`base.copy(meshes = base.meshes + new)`).
 - Build a new frame every frame with `assets.frame(camera, seconds) { instance(...) }`. Frames are data.
 
 ## Conventions
