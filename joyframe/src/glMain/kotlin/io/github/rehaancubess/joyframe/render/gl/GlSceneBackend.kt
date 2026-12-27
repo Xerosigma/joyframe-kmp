@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Xerosigma XR fix (2026): Added caller-owned framebuffer rendering and camera/projection overrides.
 // Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13).
+// Modified in the Xerosigma fork: a new asset bank keeps the GPU copies of meshes and textures it shares with the
+// previous one (2026-12-26).
 package io.github.rehaancubess.joyframe.render.gl
 
 import io.github.rehaancubess.joyframe.render.PaneRect
@@ -61,6 +63,9 @@ internal class GlAssets(
     val cacheKey: String,
     val meshes: Map<String, GlMesh>,
     val textures: Map<String, Int>,
+    /** What [meshes] and [textures] were uploaded from, so the next bank can keep what it shares with this one. */
+    val meshSources: Map<String, IndexedMesh> = emptyMap(),
+    val textureSources: Map<String, TextureData> = emptyMap(),
 )
 
 internal class GlSceneBackend private constructor(
@@ -103,13 +108,18 @@ internal class GlSceneBackend private constructor(
 
 
     fun assetsFor(source: GpuSceneAssets): GlAssets {
-        assets?.let { if (it.cacheKey == source.cacheKey) return it }
-        assets?.let(::release)
-        val uploaded = GlAssets(
-            cacheKey = source.cacheKey,
-            meshes = source.meshes.mapValues { (_, mesh) -> upload(mesh) },
-            textures = source.textures.mapValues { (_, texture) -> upload(texture) },
-        )
+        val previous = assets
+        if (previous != null && previous.cacheKey == source.cacheKey) return previous
+        // A mesh or texture is kept only when the new bank holds the very same object under the same id: banks are
+        // usually built by adding to the last one, so most of it carries over and only the new parts are uploaded.
+        val meshes = source.meshes.mapValues { (id, mesh) ->
+            previous?.meshes?.get(id)?.takeIf { previous.meshSources[id] === mesh } ?: upload(mesh)
+        }
+        val textures = source.textures.mapValues { (id, texture) ->
+            previous?.textures?.get(id)?.takeIf { previous.textureSources[id] === texture } ?: upload(texture)
+        }
+        val uploaded = GlAssets(source.cacheKey, meshes, textures, source.meshes, source.textures)
+        previous?.let { release(it, keep = uploaded) }
         assets = uploaded
         return uploaded
     }
@@ -176,14 +186,20 @@ internal class GlSceneBackend private constructor(
         return id
     }
 
-    private fun release(stale: GlAssets) {
+    /** Deletes [stale]'s GPU objects, except those [keep] still uses. */
+    private fun release(stale: GlAssets, keep: GlAssets? = null) {
+        // GlMesh is a plain class, so the set compares identity.
+        val keptMeshes = keep?.meshes?.values?.toHashSet()
+        val keptTextures = keep?.textures?.values?.toHashSet()
         stale.meshes.values.forEach { mesh ->
+            if (keptMeshes != null && mesh in keptMeshes) return@forEach
             gl.deleteVertexArray(mesh.vertexArray)
             gl.deleteBuffer(mesh.vertexBuffer)
             gl.deleteBuffer(mesh.indexBuffer)
         }
-        stale.textures.values.forEach(gl::deleteTexture)
+        stale.textures.values.forEach { if (keptTextures == null || it !in keptTextures) gl.deleteTexture(it) }
         boundAlbedo = -1
+        boundVertexArray = -1
     }
 
 

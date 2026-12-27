@@ -2,11 +2,13 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+<!-- Modified in the Xerosigma fork: asset banks keep unchanged GPU meshes and textures (2026-12-26). -->
 
 > Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
 
 ## Unreleased
 
+- Xerosigma fork: a new `GpuSceneAssets` key no longer re-uploads the whole bank on GL and Metal. Meshes and textures held as the same object under the same id as in the previous bank keep their GPU copies; only new or replaced ones upload, and only dropped ones are freed. The Vulkan renderer still re-uploads the whole bank. Not yet compiled or run on hardware; see [verification](docs/verification.md).
 - Xerosigma fork: experimental, opt-in Android Vulkan external renderer (`joyframe-vulkan`), including textured lighting, sky/water/vortex/foam, directional shadows, staged geometry and textures, mipmaps, instancing, batched submission, stereo multiview and conservative frustum culling. Existing renderer selection stays unchanged; host-owned graphics integration is required. Android build and packaging verified at the implementation checkpoint; GPU parity and performance not yet verified. See [Vulkan integration](joyframe-vulkan/README.md) and [verification](docs/verification.md).
 - Xerosigma fork: align Android compile SDK and sample target SDK with documented platform 36; add dedicated native/shader build and artifact checks, including license and notice packaging.
 
