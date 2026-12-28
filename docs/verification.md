@@ -196,3 +196,11 @@ Common configuration tests and an opt-in desktop pixel test cover defaults,
 independent overrides, sun direction/strength/color, cloud coverage/speed and
 reset. Run the pixel test with `JOYFRAME_SKY_RENDER_TEST=1` on macOS. Full Gradle
 compilation and GPU verification remain pending for the amended change.
+
+### Asset reuse across cache keys (unreleased)
+
+GL, Metal and Vulkan keep a mesh's or texture's GPU copy when the next bank holds the same object under the same id. Written without compiling or running: no Gradle build, test or GPU result is claimed. Check on device that switching banks uploads only new parts and that nothing drawn from a kept mesh or texture is missing.
+
+### Vulkan surface view (unreleased)
+
+`VulkanSceneView` and its native Surface host were written without a local build. Android CI compiles the native code for both ABIs; no device run, image comparison or performance result is claimed.

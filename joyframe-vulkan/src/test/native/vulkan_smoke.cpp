@@ -208,6 +208,11 @@ void setFrame(float* f, float shift, bool shadows) {
     f[48]=1; f[53]=-1; f[58]=1; f[63]=1;
     f[64]=1.f/128; f[65]=0.001f; f[66]=shadows?0.72f:0; f[67]=0.75f;
     f[70]=-1; f[72]=1; f[77]=1; f[80]=-1; f[81]=1; f[82]=-1; f[83]=1;
+    // Default sky: zenith, horizon, cloud, no sun override at full strength, half cover at normal speed.
+    f[156]=75/255.f; f[157]=184/255.f; f[158]=248/255.f;
+    f[160]=234/255.f; f[161]=248/255.f; f[162]=1;
+    f[164]=253/255.f; f[165]=254/255.f; f[166]=1;
+    f[171]=1; f[176]=0.5f; f[177]=1;
 }
 void setInstance(float* d,float x,float z=0.5f,float opacity=1.f) {
     d[0]=d[5]=d[10]=d[15]=1; d[12]=x; d[14]=z;

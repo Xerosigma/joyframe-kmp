@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13).
+// Modified in the Xerosigma fork: a new asset bank keeps the GPU copies of meshes and textures it shares with the
+// previous one (2026-12-26).
 @file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 
 package io.github.rehaancubess.joyframe.render.metal
@@ -111,6 +113,9 @@ internal class MetalAssets(
     val cacheKey: String,
     val meshes: Map<String, MetalMesh>,
     val textures: Map<String, MTLTextureProtocol>,
+    /** What [meshes] and [textures] were uploaded from, so the next bank can keep what it shares with this one. */
+    val meshSources: Map<String, IndexedMesh> = emptyMap(),
+    val textureSources: Map<String, TextureData> = emptyMap(),
 )
 
 internal class MetalSceneBackend private constructor(
@@ -153,13 +158,20 @@ internal class MetalSceneBackend private constructor(
 
 
     fun assetsFor(source: GpuSceneAssets): MetalAssets {
-        assets?.let { if (it.cacheKey == source.cacheKey) return it }
-        val uploaded = MetalAssets(
-            cacheKey = source.cacheKey,
-            meshes = source.meshes.mapValues { (_, mesh) -> upload(mesh) },
-            textures = source.textures.mapValues { (_, texture) -> upload(texture) },
-        )
-        generateMipmaps(uploaded.textures.values)
+        val previous = assets
+        if (previous != null && previous.cacheKey == source.cacheKey) return previous
+        // A mesh or texture is kept only when the new bank holds the very same object under the same id: banks are
+        // usually built by adding to the last one, so most of it carries over and only the new parts are uploaded.
+        // Dropped ones are freed by ARC.
+        val meshes = source.meshes.mapValues { (id, mesh) ->
+            previous?.meshes?.get(id)?.takeIf { previous.meshSources[id] === mesh } ?: upload(mesh)
+        }
+        val fresh = ArrayList<MTLTextureProtocol>()
+        val textures = source.textures.mapValues { (id, texture) ->
+            previous?.textures?.get(id)?.takeIf { previous.textureSources[id] === texture } ?: upload(texture).also(fresh::add)
+        }
+        val uploaded = MetalAssets(source.cacheKey, meshes, textures, source.meshes, source.textures)
+        generateMipmaps(fresh)
         assets = uploaded
         return uploaded
     }

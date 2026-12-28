@@ -14,6 +14,7 @@ layout(set=0,binding=0,std140) uniform Frame {
     vec4 waterLod; vec4 waterFoam; vec4 waterSurf;
     vec4 vortexMask; vec4 vortexSpin; vec4 vortexChurn; vec4 vortexLook;
     vec4 vortexHull; vec4 vortexDeath;
+    vec4 skyZenith; vec4 skyHorizon; vec4 skyCloud; vec4 skySun; vec4 skySunColor; vec4 skyCloudMotion;
 } frame;
 layout(location=3) in mat4 instanceModel;
 layout(location=0) in vec3 position;

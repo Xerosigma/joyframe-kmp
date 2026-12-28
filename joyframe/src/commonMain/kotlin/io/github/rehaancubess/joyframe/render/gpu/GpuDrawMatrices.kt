@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: an allocation-free model matrix for per-frame planners (2026-12-26).
 package io.github.rehaancubess.joyframe.render.gpu
 
 import io.github.rehaancubess.joyframe.render.PerspectiveFrustum
@@ -67,6 +68,21 @@ object GpuDrawMatrices {
         Mat.compose(instance, a, scratch)
         Mat.compose(local, b, scratch)
         return multiply(a, b)
+    }
+
+    /** Scratch space for the allocation-free [model]; one per thread. */
+    class ModelScratch {
+        internal val instance = FloatArray(16)
+        internal val local = FloatArray(16)
+        internal val normal = FloatArray(16)
+    }
+
+    /** [model] written into [out] (16 floats), with no allocation. */
+    fun model(instance: Transform3D, local: Transform3D, out: FloatArray, scratch: ModelScratch) {
+        require(out.size >= 16)
+        Mat.compose(instance, scratch.instance, scratch.normal)
+        Mat.compose(local, scratch.local, scratch.normal)
+        Mat.multiply(scratch.instance, scratch.local, out)
     }
 
     fun multiply(a: FloatArray, b: FloatArray): FloatArray {

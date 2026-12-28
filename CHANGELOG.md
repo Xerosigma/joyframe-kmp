@@ -2,11 +2,17 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Modified in the Xerosigma fork: configurable procedural sky, sun and clouds (2026-12-13). -->
+<!-- Modified in the Xerosigma fork: asset banks keep unchanged GPU meshes and textures (2026-12-26). -->
 
 > Xerosigma XR fix (2026): modified to document external GL rendering and asymmetric projection.
 
 ## Unreleased
 
+- Xerosigma fork: the XR release workflow builds `0.1.0-alpha04-xr.4`; a manual run on any branch builds the Maven archive as a workflow artifact, and only a manual run on main (or the xr.4 tag) publishes a prerelease.
+- Xerosigma fork: the experimental Vulkan renderer plans each frame with reused draw, batch and instance-record objects and arrays instead of allocating them per draw, so a busy scene leaves almost no garbage. Opaque batches within a run are ordered by mesh, primitive, pipeline and texture rather than first appearance.
+- Xerosigma fork: the experimental Vulkan renderer draws the configurable `SceneEnvironment.sky`, as GL and Metal do. The frame record grows from 156 to 180 floats.
+- Xerosigma fork: `VulkanSceneView` in `joyframe-vulkan` draws an ordinary Android view with the experimental Vulkan renderer: its own instance, device, FIFO swapchain, render pass and two frames in flight, on a render thread of its own. Mono only, no split panes. It reports failure on the main thread so a host can fall back to GL. Not yet compiled or run on a device.
+- Xerosigma fork: a new `GpuSceneAssets` key no longer re-uploads the whole bank on GL and Metal. Meshes and textures held as the same object under the same id as in the previous bank keep their GPU copies; only new or replaced ones upload, and only dropped ones are freed. The experimental Vulkan renderer does the same: new meshes go into a new packed allocation, and an allocation less than half in use is packed again. Not yet compiled or run on hardware; see [verification](docs/verification.md).
 - Xerosigma fork: experimental, opt-in Android Vulkan external renderer (`joyframe-vulkan`), including textured lighting, sky/water/vortex/foam, directional shadows, staged geometry and textures, mipmaps, instancing, batched submission, stereo multiview and conservative frustum culling. Existing renderer selection stays unchanged; host-owned graphics integration is required. Android build and packaging verified at the implementation checkpoint; GPU parity and performance not yet verified. See [Vulkan integration](joyframe-vulkan/README.md) and [verification](docs/verification.md).
 - Xerosigma fork: align Android compile SDK and sample target SDK with documented platform 36; add dedicated native/shader build and artifact checks, including license and notice packaging.
 

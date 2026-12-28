@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: the frame record carries the configurable sky (2026-12-26).
 package io.github.rehaancubess.joyframe.vulkan
 
 import io.github.rehaancubess.joyframe.render.gpu.*
@@ -9,17 +10,20 @@ import kotlin.math.tan
 
 internal const val VERTEX_FLOATS = 8
 internal const val DRAW_FLOATS = 32
-internal const val FRAME_FLOATS = 156
+internal const val FRAME_FLOATS = 180
 
-internal data class MeshSlice(val baseVertex: Int, val firstIndex: Int)
+/** Where a mesh lives: its offsets in a packed vertex/index allocation, and which allocation ([bank]). */
+internal data class MeshSlice(val baseVertex: Int, val firstIndex: Int, val bank: Long = 0L)
 internal data class PackedMeshes(val vertices: FloatArray, val indices: IntArray, val slices: Map<String, MeshSlice>)
 
 /** One immutable vertex/index allocation pair per cache key, with mesh-local indices. */
-internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes {
+internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes = packMeshes(assets.meshes)
+
+internal fun packMeshes(meshes: Map<String, IndexedMesh>): PackedMeshes {
     val slices = LinkedHashMap<String, MeshSlice>()
     var vertexCount = 0
     var indexCount = 0
-    for ((id, mesh) in assets.meshes) {
+    for ((id, mesh) in meshes) {
         if (mesh.indices.isEmpty()) continue
         slices[id] = MeshSlice(vertexCount, indexCount)
         vertexCount = Math.addExact(vertexCount, mesh.positions.size)
@@ -28,7 +32,7 @@ internal fun packMeshes(assets: GpuSceneAssets): PackedMeshes {
     val vertices = FloatArray(Math.multiplyExact(vertexCount, VERTEX_FLOATS))
     val indices = IntArray(indexCount)
     for ((id, slice) in slices) {
-        val mesh = assets.meshes.getValue(id)
+        val mesh = meshes.getValue(id)
         mesh.positions.forEachIndexed { i, position ->
             val offset = (slice.baseVertex + i) * VERTEX_FLOATS
             val normal = mesh.normals[i]
@@ -72,67 +76,11 @@ internal data class FlatDraw(
     val inView: Boolean = true,
 )
 
+/** The draws of [frame], opaque then transparent far to near. Renderers use [FramePlanner], which reuses them. */
 internal fun collectDraws(
     frame: GpuSceneFrame, camera: GpuCamera,
     frusta: List<VulkanFrustum> = emptyList(), includeShadows: Boolean = true,
-): List<FlatDraw> {
-    val opaque = ArrayList<FlatDraw>()
-    val transparent = ArrayList<FlatDraw>()
-    for (instance in frame.instances) {
-        if (!instance.visible || instance.opacity <= 0f) continue
-        val world = instance.interpolatedTransform()
-        val delta = world.translation - camera.eye
-        val distance = delta.dot(delta)
-        val opacity = instance.opacity.coerceIn(0f, 1f)
-        val flash = instance.hitFlash.coerceIn(0f, 1f)
-        for (part in frame.assets.models.getValue(instance.modelId).parts) {
-            val mesh = frame.assets.meshes.getValue(part.meshId)
-            val modelMatrix = GpuDrawMatrices.model(world, part.localTransform)
-            val boundsVisible = frusta.isEmpty() || frusta.any { it.intersects(mesh.bounds, modelMatrix) }
-            for (primitive in mesh.primitives) {
-                if (primitive.indexCount == 0) continue
-                require(primitive.indexCount % 3 == 0) { "Vulkan backend requires triangles" }
-                val material = frame.assets.materials.getValue(
-                    part.materialSlot?.let(instance.materials::getValue) ?: primitive.materialId)
-                val variant = materialVariant(material, opacity)
-                val color = material.baseColor
-                // The vertex shader moves water in world Y; authored bounds need not cover that motion.
-                val inView = boundsVisible || material.waterShade > 0f
-                val castsShadow = includeShadows && instance.kind != InstanceKind.Effect &&
-                    variant.blend == 0 && material.waterShade <= 0f
-                if (!inView && !castsShadow) continue
-                require(material.albedo == null || mesh.textureCoordinates.isNotEmpty()) {
-                    "Textured material override requires mesh UVs"
-                }
-                val push = modelMatrix.copyOf(DRAW_FLOATS)
-                push[16] = color.red + (1f - color.red) * flash
-                push[17] = color.green + (1f - color.green) * flash
-                push[18] = color.blue + (1f - color.blue) * flash
-                push[19] = (color.alpha * opacity).coerceIn(0f, 1f)
-                val glow = if (material.albedo != null) flash * 0.9f else 0f
-                push[20] = material.emissive.red * material.emissiveStrength + glow
-                push[21] = material.emissive.green * material.emissiveStrength + glow
-                push[22] = material.emissive.blue * material.emissiveStrength + glow
-                push[23] = if (material.isBubble) 1f else 0f
-                push[24] = material.roughness.coerceIn(0.05f, 1f)
-                push[25] = material.metallic.coerceIn(0f, 1f)
-                push[26] = if (material.emissiveStrength > 0.001f) 0f else 1f
-                push[27] = if (material.albedo != null) 1f else 0f
-                push[28] = material.waterShade
-                push[29] = if (material.isVortex) 1f else 0f
-                push[30] = if (material.isFoam) 1f else 0f
-                push[31] = instance.foamAge.coerceIn(0f, 1f)
-                val item = FlatDraw(part.meshId, primitive.firstIndex, primitive.indexCount, push,
-                    variant.blend, variant.cull, variant.depthWrite, distance, material.albedo,
-                    castsShadow, inView)
-                if (variant.blend == 0) opaque.add(item) else transparent.add(item)
-            }
-        }
-    }
-    transparent.sortByDescending { it.distance }
-    return opaque + transparent
-}
-
+): List<FlatDraw> = FramePlanner().collect(frame, camera, frusta, includeShadows).map { it.flat() }
 
 /** std140 layout shared by scene, sky and shadow stages; per-eye immutable-in-flight slot. */
 internal fun frameUniforms(
@@ -202,8 +150,21 @@ internal fun frameUniforms(
     values(144, vortex.foamBreakup, vortex.centerDarkness, vortex.rippleStrength, vortex.highlightIntensity)
     values(148, surge.hullX, surge.hullZ, surge.hullSuction, 1f / vortex.boatReach.coerceAtLeast(1f))
     values(152, surge.deathX, surge.deathZ, surge.deathEnvelope, vortex.deathIntensity)
+    // The configurable sky, as GL and Metal draw it; defaults match their built-in sky.
+    val sky = frame.environment.sky
+    color(156, sky?.zenithColor ?: SKY_ZENITH)
+    color(160, sky?.horizonColor ?: SKY_HORIZON)
+    color(164, sky?.cloudColor ?: SKY_CLOUD)
+    vector(168, sky?.sunDirection?.normalized() ?: Vec3.ZERO, sky?.sunStrength ?: 1f)
+    val sunColor = sky?.sunColor
+    if (sunColor != null) { color(172, sunColor); out[175] = 1f }
+    values(176, sky?.cloudCoverage ?: 0.5f, sky?.cloudSpeed ?: 1f, 0f, 0f)
     return out
 }
+
+private val SKY_ZENITH = PackedColor(0xff4bb8f8.toInt())
+private val SKY_HORIZON = PackedColor(0xffeaf8ff.toInt())
+private val SKY_CLOUD = PackedColor(0xfffdfeff.toInt())
 
 internal const val BATCH_INTS = 7
 internal data class DrawBatch(
@@ -212,53 +173,12 @@ internal data class DrawBatch(
     val blend: Int, val cull: Int, val depthWrite: Boolean, val textureId: String?,
 )
 internal data class InstancePlan(val instances: FloatArray, val color: List<DrawBatch>, val shadow: List<DrawBatch>)
-private data class BatchKey(
-    val meshId: String, val first: Int, val count: Int,
-    val blend: Int, val cull: Int, val depthWrite: Boolean, val textureId: String?,
-)
-
-/**
- * Instance records are contiguous for each batch; native firstInstance selects the first record.
- * Only contiguous runs of depth-writing opaque draws may be regrouped. Ordered passes retain
- * their exact order (including depth-disabled opaque and transparent objects).
- * Shadow batches use a separate contiguous range; material texture is irrelevant to depth-only.
- */
+/** [FramePlanner.plan] as immutable values. Renderers plan into a reused [SlotPlan] instead. */
 internal fun instancePlan(draws: List<FlatDraw>): InstancePlan {
-    val records = FloatArray(Math.multiplyExact(
-        Math.addExact(draws.count { it.inView }, draws.count { it.castsShadow }), DRAW_FLOATS))
-    var cursor = 0
-    fun emit(key: BatchKey, group: List<FlatDraw>, into: MutableList<DrawBatch>) {
-        val first = cursor
-        for (draw in group) {
-            require(draw.push.size == DRAW_FLOATS)
-            draw.push.copyInto(records, cursor * DRAW_FLOATS)
-            cursor++
-        }
-        into.add(DrawBatch(key.meshId, key.first, key.count, first, group.size,
-            key.blend, key.cull, key.depthWrite, key.textureId))
-    }
-    fun colorKey(d: FlatDraw) = BatchKey(d.meshId, d.first, d.count,
-        d.blend, d.cull, d.depthWrite, d.textureId)
-    val color = ArrayList<DrawBatch>()
-    val pending = LinkedHashMap<BatchKey, MutableList<FlatDraw>>()
-    fun flush() {
-        for ((key, group) in pending) emit(key, group, color)
-        pending.clear()
-    }
-    for (draw in draws) {
-        if (!draw.inView) continue
-        val key = colorKey(draw)
-        if (draw.blend == 0 && draw.depthWrite) pending.getOrPut(key) { ArrayList() }.add(draw)
-        else { flush(); emit(key, listOf(draw), color) }
-    }
-    flush()
-    val shadow = ArrayList<DrawBatch>()
-    val casters = draws.filter { it.castsShadow }.groupBy {
-        BatchKey(it.meshId, it.first, it.count, 0, if (it.cull == 0) 0 else 1, true, null)
-    }
-    for ((key, group) in casters) emit(key, group, shadow)
-    check(cursor * DRAW_FLOATS == records.size)
-    return InstancePlan(records, color, shadow)
+    val out = SlotPlan()
+    FramePlanner().plan(draws.map { PlanDraw().set(it) }, out)
+    return InstancePlan(out.records.copyOf(out.floats),
+        List(out.color.size) { out.color[it].batch() }, List(out.shadow.size) { out.shadow[it].batch() })
 }
 
 internal data class NativeBatches(val commands: IntArray, val textures: LongArray)

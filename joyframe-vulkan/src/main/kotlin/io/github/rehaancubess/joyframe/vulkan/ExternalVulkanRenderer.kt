@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified in the Xerosigma fork: a new asset bank keeps the GPU copies of meshes and textures it shares with the
+// previous one, and frame planning reuses its objects and arrays (2026-12-26).
 package io.github.rehaancubess.joyframe.vulkan
 
 import android.content.Context
@@ -21,12 +23,20 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
     private var shadowSize = 1024
     private var generation = 0L
     private var slotSerial = LongArray(0)
+    private val planner = FramePlanner()
+    /** Each frame slot's instance records and batches, reused while the slot is. */
+    private var slotPlans = emptyArray<SlotPlan>()
+    private val textureFor: (String?) -> Long = { id -> if (id == null) whiteTexture else textures.getValue(id) }
+    private val noTexture: (String?) -> Long = { 0L }
     private var nextSerial = 0L
     private var closed = false
     private var assetKey: String? = null
     private var slices = emptyMap<String, MeshSlice>()
-    private var bank = 0L
+    /** Vertices in each live packed allocation, by its native handle. */
+    private var banks = emptyMap<Long, Int>()
+    private var meshSources = emptyMap<String, IndexedMesh>()
     private var textures = emptyMap<String, Long>()
+    private var textureSources = emptyMap<String, TextureData>()
     private var whiteTexture = 0L
 
     companion object {
@@ -75,6 +85,7 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
                 renderer.frustumCulling = frustumCulling
                 renderer.shadowSize = shadowSize
                 renderer.slotSerial = LongArray(frameSlots)
+                renderer.slotPlans = Array(frameSlots) { SlotPlan() }
                 renderer.whiteTexture = NativeVulkan.uploadTextures(renderer.handle, intArrayOf(1, 1),
                     arrayOf(byteArrayOf(-1, -1, -1, -1))).single()
                 return renderer
@@ -97,7 +108,24 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
     fun prepareAssets(assets: GpuSceneAssets) {
         checkOwner()
         if (assetKey == assets.cacheKey) return
-        val packed = packMeshes(assets)
+        // A mesh or texture is kept only when the new bank holds the very same object under the same id: banks are
+        // usually built by adding to the last one, so only the new parts upload.
+        val kept = HashMap<String, MeshSlice>()
+        val fresh = LinkedHashMap<String, IndexedMesh>()
+        for ((id, mesh) in assets.meshes) {
+            if (mesh.indices.isEmpty()) continue
+            val old = slices[id]
+            if (old != null && meshSources[id] === mesh) kept[id] = old else fresh[id] = mesh
+        }
+        // An allocation less than half used is packed again with the new meshes, so dropped meshes do not pile up.
+        val live = HashMap<Long, Long>()
+        for ((id, slice) in kept) live[slice.bank] = (live[slice.bank] ?: 0L) + assets.meshes.getValue(id).positions.size
+        val sparse = live.filter { (bank, used) -> used * 2 < (banks[bank] ?: 0) }.keys
+        if (sparse.isNotEmpty()) {
+            val moving = kept.filterValues { it.bank in sparse }.keys
+            for (id in moving) { kept.remove(id); fresh[id] = assets.meshes.getValue(id) }
+        }
+        val packed = packMeshes(fresh)
         // Compile only material variants needed by this asset bank (including faded opaque).
         for (material in assets.materials.values) {
             val variant = materialVariant(material, 1f)
@@ -109,11 +137,16 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         }
         var staged = 0L
         val stagedTextures = LinkedHashMap<String, Long>()
+        val keptTextures = HashMap<String, Long>()
+        for ((id, texture) in assets.textures) {
+            val old = textures[id]
+            if (old != null && textureSources[id] === texture) keptTextures[id] = old
+        }
         try {
             if (packed.indices.isNotEmpty()) {
                 staged = NativeVulkan.upload(handle, packed.vertices, packed.indices)
             }
-            for (group in textureUploadGroups(assets.textures)) {
+            for (group in textureUploadGroups(assets.textures.filterKeys { it !in keptTextures })) {
                 val dimensions = IntArray(group.size * 2)
                 val pixels = Array(group.size) { i ->
                     val texture = group[i].value
@@ -135,11 +168,19 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             stagedTextures.values.forEach { NativeVulkan.releaseTexture(handle, it) }
             throw t
         }
-        if (bank != 0L) NativeVulkan.releaseMesh(handle, bank)
-        textures.values.forEach { NativeVulkan.releaseTexture(handle, it) }
-        bank = staged
-        slices = packed.slices
-        textures = stagedTextures
+        val nextSlices = LinkedHashMap<String, MeshSlice>(kept)
+        for ((id, slice) in packed.slices) nextSlices[id] = slice.copy(bank = staged)
+        val nextBanks = HashMap<Long, Int>()
+        for (slice in nextSlices.values) nextBanks[slice.bank] = banks[slice.bank] ?: 0
+        if (staged != 0L) nextBanks[staged] = packed.vertices.size / VERTEX_FLOATS
+        for (old in banks.keys) if (old !in nextBanks) NativeVulkan.releaseMesh(handle, old)
+        val keptIds = keptTextures.values.toHashSet()
+        textures.values.forEach { if (it !in keptIds) NativeVulkan.releaseTexture(handle, it) }
+        banks = nextBanks
+        slices = nextSlices
+        meshSources = assets.meshes
+        textures = keptTextures + stagedTextures
+        textureSources = assets.textures
         assetKey = assets.cacheKey
         generation++
     }
@@ -153,8 +194,13 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         internal val generation: Long,
         internal val width: Int,
         internal val height: Int,
-        internal val batches: InstancePlan,
-    )
+        internal val plan: SlotPlan,
+    ) {
+        /** Draw calls this view records in its colour pass, after instancing. */
+        internal val colorDraws get() = plan.color.size
+        /** Draw calls in its shadow pass. */
+        internal val shadowDraws get() = plan.shadow.size
+    }
 
     /**
      * Call OUTSIDE all render passes, after beginning a primary command buffer.
@@ -246,13 +292,16 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
             if (multiview) listOf(first, VulkanFrustum(uniforms.copyOfRange(FRAME_FLOATS, FRAME_FLOATS + 16)))
             else listOf(first)
         }
-        val batches = instancePlan(collectDraws(frame, sortCamera, frusta, includeShadows))
+        val plan = slotPlans[frameSlot]
+        planner.plan(planner.collect(frame, sortCamera, frusta, includeShadows), plan)
+        plan.color.encode(slices, textureFor)
+        plan.shadow.encode(slices, noTexture)
         val serial = ++nextSerial
         slotSerial[frameSlot] = 0L
         NativeVulkan.updateFrame(handle, frameSlot, uniforms)
-        NativeVulkan.updateInstances(handle, frameSlot, batches.instances)
+        NativeVulkan.updateInstancesRange(handle, frameSlot, plan.records, plan.floats)
         slotSerial[frameSlot] = serial
-        return PreparedView(this, commandBuffer, frameSlot, serial, generation, width, height, batches)
+        return PreparedView(this, commandBuffer, frameSlot, serial, generation, width, height, plan)
     }
 
     /** Record into the host's already begun inline color/depth pass. Consumes a prepared view. */
@@ -269,13 +318,17 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
     }
 
     private fun recordBatches(view: PreparedView, commandBuffer: Long, shadow: Boolean) {
-        val batches = if (shadow) view.batches.shadow else view.batches.color
-        if (batches.isEmpty()) return
-        val encoded = encodeBatches(batches, slices) { id ->
-            if (shadow) 0L else id?.let(textures::getValue) ?: whiteTexture
+        val batches = if (shadow) view.plan.shadow else view.plan.color
+        // One native call per run of batches in the same geometry allocation; runs keep the plan's order.
+        var start = 0
+        while (start < batches.size) {
+            val bank = batches.banks[start]
+            var end = start + 1
+            while (end < batches.size && batches.banks[end] == bank) end++
+            NativeVulkan.drawBatchRange(handle, commandBuffer, bank, view.slot,
+                batches.commands, batches.textures, start, end - start, shadow)
+            start = end
         }
-        NativeVulkan.drawBatches(handle, commandBuffer, bank, view.slot,
-            encoded.commands, encoded.textures, shadow)
     }
 
     /** Compatibility path for hosts that only expose an active render pass. Shadows are off. */
@@ -293,9 +346,11 @@ class ExternalVulkanRenderer private constructor(private val handle: Long) : Aut
         checkOwner()
         // Caller guarantees device/queue and recorded buffers no longer use these resources.
         NativeVulkan.destroy(handle)
-        bank = 0L
+        banks = emptyMap()
         slices = emptyMap()
+        meshSources = emptyMap()
         textures = emptyMap()
+        textureSources = emptyMap()
         whiteTexture = 0L
         closed = true
     }
@@ -314,6 +369,7 @@ private object NativeVulkan {
     external fun releaseTexture(renderer: Long, texture: Long)
     external fun updateFrame(renderer: Long, slot: Int, uniforms: FloatArray)
     external fun updateInstances(renderer: Long, slot: Int, instances: FloatArray)
+    external fun updateInstancesRange(renderer: Long, slot: Int, instances: FloatArray, floatCount: Int)
     external fun prewarm(renderer: Long, blend: Int, cull: Int, depthWrite: Boolean)
     external fun viewport(command: Long, x: Int, y: Int, width: Int, height: Int)
     external fun beginShadow(renderer: Long, command: Long, frameSlot: Int)
@@ -321,5 +377,8 @@ private object NativeVulkan {
     external fun drawSky(renderer: Long, command: Long, frameSlot: Int)
     external fun drawBatches(renderer: Long, command: Long, mesh: Long, frameSlot: Int,
                              commands: IntArray, textures: LongArray, shadow: Boolean)
+    external fun drawBatchRange(renderer: Long, command: Long, mesh: Long, frameSlot: Int,
+                                commands: IntArray, textures: LongArray, firstBatch: Int, batchCount: Int,
+                                shadow: Boolean)
     external fun destroy(renderer: Long)
 }

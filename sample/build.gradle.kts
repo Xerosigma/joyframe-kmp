@@ -28,7 +28,7 @@ kotlin {
     jvm("desktop")
     android {
         namespace = "example.lakelab.shared"
-        compileSdk = 37
+        compileSdk = 36
         minSdk = 26
         compilerOptions { jvmTarget = JvmTarget.JVM_17 }
         androidResources { enable = true }
